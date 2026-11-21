@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Author and attack Bitcoin Cash covenant scripts: edit locking and unlocking scripts, adjust the spending transaction, and step the CashVM execution trace locally.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>UTXO Covenant Lab</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to the lab bench</a>
+  <header><h1>UTXO Covenant Lab</h1></header>
+  <main id="main">
+    <section class="input-bench" aria-labelledby="bench-title">
+      <h2 id="bench-title">Choose a covenant</h2>
+      <div class="input-controls">
+        <div><label for="template-select">Covenant template</label><select id="template-select"></select></div>
+        <button type="button" id="fixtures-run">Run every fixture</button>
+        <div><label for="fixture-select">Adversarial fixture</label><select id="fixture-select"></select></div>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p id="summary"></p>
+    </section>
+
+    <div class="inspection-grid">
+      <section aria-labelledby="covenant-title">
+        <h2 id="covenant-title">Covenant script</h2>
+        <p id="covenant-note" class="note">Edit the locking script in assembler form; the change applies on the next run.</p>
+        <label for="locking-asm">Locking script</label>
+        <textarea id="locking-asm" rows="14" spellcheck="false"></textarea>
+        <p class="note" id="locking-hex-note">Compiled bytecode</p>
+        <pre id="locking-hex" tabindex="0" aria-label="Locking script bytes in hexadecimal"></pre>
+        <dl class="stats" id="locking-stats">
+          <div><dt>Bytes</dt><dd id="stat-bytes">0</dd></div>
+          <div><dt>Operations</dt><dd id="stat-ops">0</dd></div>
+          <div><dt>Pushes</dt><dd id="stat-pushes">0</dd></div>
+          <div><dt>Signature ops</dt><dd id="stat-sigops">0</dd></div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="tx-title">
+        <h2 id="tx-title">Spending attempt</h2>
+        <label for="unlocking-asm">Unlocking script</label>
+        <textarea id="unlocking-asm" rows="4" spellcheck="false"></textarea>
+        <div class="tx-fields">
+          <div><label for="tx-locktime">Transaction locktime</label><input id="tx-locktime" inputmode="numeric" autocomplete="off"></div>
+          <div><label for="tx-sequence">Input 0 sequence</label><input id="tx-sequence" inputmode="numeric" autocomplete="off"></div>
+          <div><label for="tx-input-value">Input 0 value in sats</label><input id="tx-input-value" inputmode="numeric" autocomplete="off"></div>
+          <div><label for="tx-output-value">Output 0 value in sats</label><input id="tx-output-value" inputmode="numeric" autocomplete="off"></div>
+          <div><label for="tx-token-amount">Output 0 token amount</label><input id="tx-token-amount" inputmode="numeric" autocomplete="off"></div>
+          <div><label for="tx-output-mode">Output 0 bytecode</label><select id="tx-output-mode"><option value="covenant">Same covenant bytecode</option><option value="custom">Custom hex</option></select></div>
+        </div>
+        <div id="output-bytecode-row" hidden>
+          <label for="tx-output-bytecode">Output 0 bytecode as hex</label>
+          <input id="tx-output-bytecode" spellcheck="false" autocomplete="off">
+        </div>
+        <p id="fee-line" class="note">Fee: 0 sats across 1 input and 1 output.</p>
+        <button type="button" id="run-spend">Evaluate spend</button>
+        <p id="verdict" role="status"></p>
+      </section>
+    </div>
+
+    <section aria-labelledby="fixtures-title">
+      <h2 id="fixtures-title">Fixture battery</h2>
+      <p id="fixtures-note" class="note">Fixtures always run against the template's own covenant, never the edited script.</p>
+      <div class="table-scroll"><table><thead><tr><th scope="col">Fixture</th><th scope="col">Expected</th><th scope="col">Observed</th><th scope="col">Verdict</th><th scope="col">Action</th></tr></thead><tbody id="fixtures-body"></tbody></table></div>
+    </section>
+
+    <section aria-labelledby="trace-title">
+      <h2 id="trace-title">Execution trace</h2>
+      <label for="trace-step">Instruction <output id="step-number" for="trace-step">0</output></label>
+      <input type="range" id="trace-step" min="0" max="0" value="0" disabled>
+      <pre id="step-state" tabindex="0" aria-label="Stack contents at the selected instruction"></pre>
+      <div class="table-scroll"><table><thead><tr><th scope="col">Step</th><th scope="col">PC</th><th scope="col">Source</th><th scope="col">Opcode</th><th scope="col">Stack</th><th scope="col">Running</th></tr></thead><tbody id="trace-body"></tbody></table></div>
+    </section>
+
+    <section class="scope" aria-labelledby="scope-title">
+      <h2 id="scope-title">Scope and limits</h2>
+      <p>The lab evaluates Bitcoin Cash style locking and unlocking bytecode on a local virtual machine with BigInt script numbers, transaction introspection opcodes, CashTokens fields, signature and data signature checks, timelocks, and per instruction trace capture. Everything runs on this page; no network call is ever made.</p>
+      <p>Consensus style bounds are enforced: 10,000 byte scripts, 520 byte pushed elements, 1,000 combined stack and altstack items, 201 non push operations, 8 byte script numbers, balanced conditionals, negative shift rejection, and a 4,000 step interpreter limit. The five templates model a rate limited vault, a constant product pool covenant, a crowdfund with refunds, a CashToken minting baton, and an oracle attested escrow.</p>
+    </section>
+  </main>
+  <footer><p>Runs fully offline. MIT licensed.</p></footer>
+  <noscript><p>This lab needs JavaScript to evaluate covenant scripts.</p></noscript>
+  <script src="src/crypto.js"></script>
+  <script src="src/opcodes.js"></script>
+  <script src="src/vm.js"></script>
+  <script src="src/templates.js"></script>
+  <script src="src/studio.js"></script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+@font-face { font-family: "Fraunces"; src: url("fonts/fraunces-var.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "Hanken Grotesk"; src: url("fonts/hanken-grotesk-var.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+:root { --paper: #f4f0e7; --ink: #202b29; --muted: #515e57; --line: #bdc7be; --surface: #e5eae3; --accent: #245d49; --error: #982e29; font-family: "Fraunces", Georgia, serif; color: var(--ink); background: var(--paper); }
+* { box-sizing: border-box; }
+body { margin: 0; }
+header, main, noscript, footer { width: min(1240px, calc(100% - 40px)); margin-inline: auto; }
+header { padding: 42px 0 24px; border-bottom: 1px solid var(--ink); }
+h1 { font-size: clamp(2rem, 4vw, 3.4rem); font-weight: 500; line-height: 1.12; margin: 0; letter-spacing: -0.025em; text-wrap: balance; }
+h2 { font-size: 1.6rem; font-weight: 500; margin: 0 0 24px; }
+h3 { font-size: 1.18rem; margin: 32px 0 16px; }
+section { padding: 32px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+p { max-width: 72ch; line-height: 1.6; margin: 16px 0 0; }
+footer { padding: 24px 0 40px; color: var(--muted); font-family: "Hanken Grotesk", sans-serif; font-size: 0.85rem; }
+button, input, select, textarea { font: inherit; font-family: "Hanken Grotesk", sans-serif; font-size: 0.88rem; }
+button, select, input:not([type="range"]), textarea { min-height: 44px; border: 1px solid var(--line); border-radius: 5px; padding: 10px 12px; color: var(--ink); background: var(--paper); max-width: 100%; }
+button { cursor: pointer; background: var(--accent); color: white; border-color: var(--accent); }
+button:hover { background: #194737; }
+button:disabled { opacity: 0.55; cursor: default; }
+input, textarea, select { width: 100%; }
+input[type="range"] { accent-color: var(--accent); cursor: pointer; min-height: 44px; }
+label { display: block; margin-bottom: 8px; font-family: "Hanken Grotesk", sans-serif; font-size: 0.8rem; line-height: 1.4; }
+textarea { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.82rem; line-height: 1.55; }
+.input-controls { display: grid; grid-template-columns: 1fr auto 1.6fr; align-items: end; gap: 20px; }
+.tx-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin: 16px 0 4px; }
+#output-bytecode-row { margin: 8px 0 4px; }
+.note { font-family: "Hanken Grotesk", sans-serif; font-size: 0.78rem; color: var(--muted); margin: -8px 0 16px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0 0; }
+.stats div { border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; background: var(--surface); }
+.stats dt { font-family: "Hanken Grotesk", sans-serif; font-size: 0.72rem; color: var(--muted); }
+.stats dd { margin: 4px 0 0; font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.inspection-grid { display: grid; grid-template-columns: 1.1fr 0.9fr; gap: 36px; }
+.table-scroll { overflow-x: auto; max-height: 430px; }
+table { width: 100%; border-collapse: collapse; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.82rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 12px 10px; border-bottom: 1px solid var(--line); }
+thead { position: sticky; top: 0; background: var(--paper); }
+td:last-child { white-space: nowrap; }
+pre { overflow: auto; max-height: 320px; padding: 20px; margin: 12px 0 0; background: var(--surface); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.82rem; line-height: 1.8; border-radius: 6px; white-space: pre-wrap; word-break: break-all; }
+.verdict-pass { color: var(--accent); font-weight: 600; }
+.verdict-fail { color: var(--error); font-weight: 600; }
+.badge { display: inline-block; min-width: 64px; text-align: center; border-radius: 999px; padding: 2px 10px; font-family: "Hanken Grotesk", sans-serif; font-size: 0.72rem; }
+.badge-pass { background: #d3e2d7; color: var(--accent); }
+.badge-fail { background: #eed9d4; color: var(--error); }
+.badge-pending { background: var(--surface); color: var(--muted); }
+.fixture-name { font-family: "Hanken Grotesk", sans-serif; }
+.skip-link { position: absolute; left: -9999px; top: 0; background: var(--accent); color: white; padding: 12px 20px; z-index: 10; }
+.skip-link:focus { left: 0; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+tr.is-selected td { background: #d3e2d7; }
+@media (max-width: 900px) {
+  .input-controls, .tx-fields { grid-template-columns: 1fr; }
+  .inspection-grid { grid-template-columns: 1fr; }
+  .stats { grid-template-columns: repeat(2, 1fr); }
+}
