@@ -2,6 +2,8 @@
 
 A local workbench for writing and attacking Bitcoin Cash covenant scripts. It ships a deterministic CashVM style interpreter with transaction introspection and CashTokens fields, a script assembler and disassembler, pure JavaScript SHA-256, SHA-1, RIPEMD-160, HMAC-SHA256 and secp256k1 ECDSA, and five covenant templates with adversarial fixture batteries.
 
+**Live demo:** [https://aariv.me/utxo-covenant-lab/](https://aariv.me/utxo-covenant-lab/)
+
 ## Workbench
 
 - Choose a covenant template: a rate limited vault, a constant product pool, a crowdfund with refunds, a CashToken minting baton, or an oracle attested escrow.
