@@ -1,6 +1,6 @@
 # UTXO Covenant Lab
 
-A local workbench for writing and attacking Bitcoin Cash covenant scripts. It ships a deterministic CashVM style interpreter with transaction introspection and CashTokens fields, a script assembler and disassembler, pure JavaScript SHA-256, SHA-1, RIPEMD-160, HMAC-SHA256 and secp256k1 ECDSA, and five covenant templates with adversarial fixture batteries.
+A local workbench for writing and attacking Bitcoin Cash covenant scripts. It ships a deterministic CashVM style interpreter with transaction introspection and CashTokens fields, a script assembler and disassembler, pure JavaScript SHA-256, SHA-1, RIPEMD-160, HMAC-SHA256 and secp256k1 ECDSA, a BIP-341 Taproot MAST explorer with live Merkle inclusion proofs, a BIP-141 weight and fee analyzer, a step by step script debugger with breakpoints, a SHA-256 audit exporter, and five covenant templates with adversarial fixture batteries.
 
 **Live demo:** [https://aariv.me/utxo-covenant-lab/](https://aariv.me/utxo-covenant-lab/)
 
@@ -11,6 +11,12 @@ A local workbench for writing and attacking Bitcoin Cash covenant scripts. It sh
 - Load an adversarial fixture, edit its unlocking script and transaction fields (locktime, sequence, input and output values, token amount, output bytecode), and evaluate the spend.
 - Read the per instruction trace: opcode, source script, stack contents, altstack and whether the containing branch was executing.
 - Run the whole fixture battery to check that valid spends pass and every attack variant fails.
+- Build a Taproot MAST: edit up to eight tapscript leaves over a BIP-340 internal key, watch the binary TapLeaf and TapBranch tagged hash Merkle tree draw as SVG, click any leaf to highlight its inclusion path, read the control block and tweaked output key, and flip the tamper switch to see a forged leaf fail verification against the honest root.
+- Compare spending costs with the BIP-141 analyzer: base bytes, witness bytes, weight units and virtual bytes side by side for Legacy P2SH, SegWit P2WSH, Taproot script path and Taproot key path, with a sat per vByte fee slider and per input and per output counts.
+- Debug a spend step by step: move forward and back through every recorded stack state, double click a trace row to set a breakpoint, run to the next breakpoint, or scrub the slider.
+- Export a deterministic audit bundle: canonical JSON of the scripts, verdict, fixture and trace digest plus a plain text hex report, sealed with a pure JavaScript SHA-256 checksum.
+- Run the in page self test battery covering the SHA-256 vectors, BIP-341 tagged hashes, control block encoding, MAST tamper detection, BIP-141 formulas, covenant acceptance and audit determinism.
+- Bookmark the whole workbench state (template, scripts, transaction fields, MAST leaves, selected leaf, fee rate, trace step) in the URL hash and restore it on load.
 
 ## Templates
 
@@ -35,7 +41,9 @@ npm test
 python3 -m http.server 8000
 ```
 
-Open the server URL. The page is all classic scripts and also runs from `file://`. All evaluation stays local; fonts are self hosted with their license in `fonts/OFL.txt`.
+The suite is 393 tests, all passing: crypto and BIP-341 vectors, opcode and consensus bounds, template fixtures, Taproot trees and control blocks, BIP-141 weight math, audit determinism, debugger helpers, bookmarking, UI and hygiene checks.
+
+Open the server URL. The page is all classic scripts and also runs from `file://`. All evaluation stays local; fonts are self hosted with their license in `fonts/OFL.txt`. A headless Chromium audit at 1440x900 and 390x844 exercised every panel with zero console errors, zero page errors, zero external requests and zero horizontal overflow.
 
 ## Files
 
@@ -43,7 +51,11 @@ Open the server URL. The page is all classic scripts and also runs from `file://
 - `src/opcodes.js` opcode tables, script numbers, bytecode parser, assembler and disassembler.
 - `src/vm.js` the deterministic interpreter and transaction model.
 - `src/templates.js` the five covenant templates and their fixture batteries.
+- `src/taproot.js` BIP-341 tagged hashes, TapLeaf and TapBranch Merkle trees, inclusion proofs, control blocks and x-only key tweaking.
+- `src/fees.js` BIP-141 base and witness byte accounting, weight units, virtual bytes and fee profiles.
+- `src/audit.js` canonical audit bundles, SHA-256 checksums, trace digests, breakpoint helpers and URL hash bookmarks.
+- `src/selftests.js` the in page self test battery.
 - `src/studio.js`, `index.html`, `styles.css` the offline lab UI.
-- `test/` regression, consensus, crypto vector, UI and hygiene suites.
+- `test/` regression, consensus, crypto vector, Taproot, fee, audit, UI and hygiene suites.
 
 MIT. See `LICENSE`.

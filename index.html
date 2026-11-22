@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Author and attack Bitcoin Cash covenant scripts: edit locking and unlocking scripts, adjust the spending transaction, and step the CashVM execution trace locally.">
+  <meta name="description" content="Author and attack covenant scripts: edit locking and unlocking scripts, step the CashVM execution trace, explore a Taproot MAST tree, and price spends across P2SH, P2WSH and P2TR, all locally.">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>UTXO Covenant Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2016%2016'%3E%3Crect%20width='16'%20height='16'%20rx='3'%20fill='%23245d49'/%3E%3Ccircle%20cx='8'%20cy='8'%20r='3.2'%20fill='none'%20stroke='%23f4f0e7'%20stroke-width='1.6'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -61,6 +62,44 @@
       </section>
     </div>
 
+    <section aria-labelledby="mast-title">
+      <h2 id="mast-title">Taproot MAST explorer</h2>
+      <p id="mast-note" class="note">Every leaf is an alternative spending path committed inside one output key. Click a leaf in the tree to see its BIP-341 TapLeaf hash, the exact Merkle inclusion path, and a live recomputation of the committed root.</p>
+      <div class="mast-grid">
+        <div class="mast-editor">
+          <div><label for="mast-internal-key">Internal key (x-only, hex)</label><input id="mast-internal-key" spellcheck="false" autocomplete="off"></div>
+          <div id="mast-leaves"></div>
+          <div class="mast-controls">
+            <button type="button" id="mast-add-leaf">Add leaf</button>
+            <button type="button" id="mast-remove-leaf">Remove leaf</button>
+            <button type="button" id="mast-rebuild">Rebuild tree</button>
+          </div>
+          <div class="mast-tamper"><input type="checkbox" id="mast-tamper"><label for="mast-tamper">Tamper with the selected leaf before hashing</label></div>
+        </div>
+        <div class="mast-view">
+          <svg id="mast-svg" role="img" aria-label="Taproot MAST tree diagram" width="100%"></svg>
+          <dl class="stats mast-stats">
+            <div><dt>Committed Merkle root</dt><dd id="mast-root" class="hash-dd">-</dd></div>
+            <div><dt>Tweaked output key</dt><dd id="mast-tweaked" class="hash-dd">-</dd></div>
+          </dl>
+        </div>
+      </div>
+      <div id="mast-proof" class="mast-proof"></div>
+      <p id="mast-verdict" role="status"></p>
+    </section>
+
+    <section aria-labelledby="fees-title">
+      <h2 id="fees-title">Weight, vBytes and fee rate</h2>
+      <p id="fees-note" class="note">The same spend priced four ways under BIP-141: stripped bytes weigh 4 units per byte, witness bytes weigh 1. vBytes = ceiling(weight / 4).</p>
+      <div class="fee-controls">
+        <div><label for="fee-rate">Fee rate <output id="fee-rate-out" for="fee-rate">10</output> sat/vB</label><input type="range" id="fee-rate" min="1" max="150" step="1" value="10"></div>
+        <div><label for="fee-inputs">Inputs</label><input id="fee-inputs" inputmode="numeric" autocomplete="off" value="1"></div>
+        <div><label for="fee-outputs">Outputs</label><input id="fee-outputs" inputmode="numeric" autocomplete="off" value="1"></div>
+      </div>
+      <div class="table-scroll"><table><thead><tr><th scope="col">Profile</th><th scope="col">Base B</th><th scope="col">Witness B</th><th scope="col">Weight WU</th><th scope="col">vBytes</th><th scope="col">Fee (sats)</th><th scope="col">Share</th></tr></thead><tbody id="fee-body"></tbody></table></div>
+      <p id="fee-summary" class="note"></p>
+    </section>
+
     <section aria-labelledby="fixtures-title">
       <h2 id="fixtures-title">Fixture battery</h2>
       <p id="fixtures-note" class="note">Fixtures always run against the template's own covenant, never the edited script.</p>
@@ -68,16 +107,36 @@
     </section>
 
     <section aria-labelledby="trace-title">
-      <h2 id="trace-title">Execution trace</h2>
+      <h2 id="trace-title">Execution trace debugger</h2>
+      <div class="debug-controls">
+        <button type="button" id="dbg-reset">Reset</button>
+        <button type="button" id="dbg-back">Step back</button>
+        <button type="button" id="dbg-fwd">Step forward</button>
+        <button type="button" id="dbg-next-bp">Run to breakpoint</button>
+        <span id="dbg-note" class="note">Click a trace row to select it; double-click to toggle a breakpoint. Left and right arrows step when the viewer is focused.</span>
+      </div>
       <label for="trace-step">Instruction <output id="step-number" for="trace-step">0</output></label>
       <input type="range" id="trace-step" min="0" max="0" value="0" disabled>
       <pre id="step-state" tabindex="0" aria-label="Stack contents at the selected instruction"></pre>
-      <div class="table-scroll"><table><thead><tr><th scope="col">Step</th><th scope="col">PC</th><th scope="col">Source</th><th scope="col">Opcode</th><th scope="col">Stack</th><th scope="col">Running</th></tr></thead><tbody id="trace-body"></tbody></table></div>
+      <div class="table-scroll"><table><thead><tr><th scope="col">Step</th><th scope="col">PC</th><th scope="col">Source</th><th scope="col">Opcode</th><th scope="col">Stack</th><th scope="col">Running</th><th scope="col">Break</th></tr></thead><tbody id="trace-body"></tbody></table></div>
+    </section>
+
+    <section aria-labelledby="audit-title">
+      <h2 id="audit-title">Audit bundle and self-tests</h2>
+      <p id="audit-note" class="note">Exports a deterministic JSON audit of the last evaluation: locking bytecode, unlocking witness, transaction spec, verdict, a trace chain digest and a pure-JS SHA-256 checksum.</p>
+      <div class="audit-controls">
+        <button type="button" id="export-audit">Export audit bundle</button>
+        <button type="button" id="selftests-run">Run self-tests</button>
+        <button type="button" id="bookmark-copy">Copy share link</button>
+      </div>
+      <pre id="audit-preview" tabindex="0" aria-label="Audit report preview"></pre>
+      <ul id="selftests-body" class="selftests"></ul>
+      <p id="selftests-summary" role="status"></p>
     </section>
 
     <section class="scope" aria-labelledby="scope-title">
       <h2 id="scope-title">Scope and limits</h2>
-      <p>The lab evaluates Bitcoin Cash style locking and unlocking bytecode on a local virtual machine with BigInt script numbers, transaction introspection opcodes, CashTokens fields, signature and data signature checks, timelocks, and per instruction trace capture. Everything runs on this page; no network call is ever made.</p>
+      <p>The lab evaluates Bitcoin Cash style locking and unlocking bytecode on a local virtual machine with BigInt script numbers, transaction introspection opcodes, CashTokens fields, signature and data signature checks, timelocks, and per instruction trace capture. A BIP-341 module builds Taproot MAST trees with tagged-hash TapLeaf and TapBranch commitments, Merkle inclusion proofs, control block verification and x-only output key tweaking; a BIP-141 module prices stripped base bytes at 4 weight units and witness bytes at 1. Everything runs on this page; no network call is ever made.</p>
       <p>Consensus style bounds are enforced: 10,000 byte scripts, 520 byte pushed elements, 1,000 combined stack and altstack items, 201 non push operations, 8 byte script numbers, balanced conditionals, negative shift rejection, and a 4,000 step interpreter limit. The five templates model a rate limited vault, a constant product pool covenant, a crowdfund with refunds, a CashToken minting baton, and an oracle attested escrow.</p>
     </section>
   </main>
@@ -87,6 +146,10 @@
   <script src="src/opcodes.js"></script>
   <script src="src/vm.js"></script>
   <script src="src/templates.js"></script>
+  <script src="src/taproot.js"></script>
+  <script src="src/fees.js"></script>
+  <script src="src/audit.js"></script>
+  <script src="src/selftests.js"></script>
   <script src="src/studio.js"></script>
 </body>
 </html>

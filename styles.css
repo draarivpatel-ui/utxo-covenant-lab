@@ -46,8 +46,62 @@ pre { overflow: auto; max-height: 320px; padding: 20px; margin: 12px 0 0; backgr
 .skip-link:focus { left: 0; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 tr.is-selected td { background: #d3e2d7; }
+
+/* Taproot MAST explorer */
+.mast-grid { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 36px; align-items: start; }
+.mast-editor { display: grid; gap: 14px; }
+.mast-leaf-field { margin: 0 0 4px; }
+.mast-leaf-field textarea { min-height: 64px; }
+.mast-controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.mast-controls button { background: var(--surface); color: var(--ink); border-color: var(--line); }
+.mast-controls button:hover { background: #d3e2d7; }
+.mast-tamper { display: flex; gap: 10px; align-items: flex-start; }
+.mast-tamper input { width: auto; min-height: 0; margin-top: 3px; }
+.mast-tamper label { margin: 0; }
+#mast-svg { display: block; width: 100%; height: auto; min-height: 200px; }
+#mast-svg .mast-edge { stroke: var(--line); stroke-width: 2; }
+#mast-svg .mast-edge.on-path { stroke: var(--accent); stroke-width: 3; }
+#mast-svg .mast-node circle, #mast-svg .mast-node rect { fill: var(--surface); stroke: var(--ink); stroke-width: 1.5; cursor: default; }
+#mast-svg .mast-node.leaf circle, #mast-svg .mast-node.leaf rect { cursor: pointer; }
+#mast-svg .mast-node text { font-family: "Hanken Grotesk", sans-serif; font-size: 11px; fill: var(--ink); text-anchor: middle; pointer-events: none; }
+#mast-svg .mast-node.on-path circle, #mast-svg .mast-node.on-path rect { fill: #d3e2d7; stroke: var(--accent); stroke-width: 2.5; }
+#mast-svg .mast-node.selected circle, #mast-svg .mast-node.selected rect { fill: var(--accent); }
+#mast-svg .mast-node.selected text { fill: white; font-weight: 700; }
+#mast-svg .mast-node.tampered circle, #mast-svg .mast-node.tampered rect { fill: #eed9d4; stroke: var(--error); stroke-width: 2.5; }
+.mast-stats { grid-template-columns: 1fr 1fr; }
+.hash-dd { font-size: 0.72rem !important; font-family: ui-monospace, "SF Mono", Menlo, monospace; word-break: break-all; line-height: 1.5; }
+.mast-proof { display: grid; gap: 8px; margin: 18px 0 6px; font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.78rem; }
+.mast-proof .proof-step { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 12px; padding: 8px 10px; background: var(--surface); border-radius: 5px; overflow-wrap: anywhere; word-break: break-all; }
+.mast-proof .proof-step > span, .mast-proof .proof-head { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+.mast-proof .proof-side { color: var(--muted); font-family: "Hanken Grotesk", sans-serif; }
+.proof-head { font-family: "Hanken Grotesk", sans-serif; font-size: 0.85rem; font-weight: 600; }
+
+/* Fee analyzer */
+.fee-controls { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 20px; align-items: end; margin-bottom: 12px; }
+.fee-bar { height: 8px; border-radius: 99px; background: var(--line); position: relative; min-width: 60px; }
+.fee-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 99px; background: var(--accent); display: block; }
+tr.fee-best td { background: #eef3ee; }
+.fee-name { font-family: "Hanken Grotesk", sans-serif; }
+
+/* Debugger */
+.debug-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 14px; }
+.debug-controls .note { margin: 0; }
+#dbg-note { flex: 1 1 260px; }
+td.bp-cell { text-align: center; }
+tr.has-bp td.bp-cell::after { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 99px; background: var(--error); }
+tr.has-bp td { background: #f3e9e4; }
+tr.has-bp.is-selected td { background: #d3e2d7; }
+#trace-body tr { cursor: pointer; }
+
+/* Audit + self tests */
+.audit-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+.selftests { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-width: 78ch; }
+.selftests li { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: baseline; padding: 8px 10px; background: var(--surface); border-radius: 5px; font-family: "Hanken Grotesk", sans-serif; font-size: 0.82rem; }
+.selftests .st-detail { grid-column: 2; color: var(--muted); font-size: 0.76rem; font-family: ui-monospace, "SF Mono", Menlo, monospace; word-break: break-all; }
 @media (max-width: 900px) {
   .input-controls, .tx-fields { grid-template-columns: 1fr; }
   .inspection-grid { grid-template-columns: 1fr; }
   .stats { grid-template-columns: repeat(2, 1fr); }
+  .mast-grid, .fee-controls { grid-template-columns: 1fr; }
+  .mast-stats { grid-template-columns: 1fr; }
 }

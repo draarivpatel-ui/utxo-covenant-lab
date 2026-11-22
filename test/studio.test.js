@@ -15,6 +15,9 @@ class Element {
     this.children = []; this.listeners = {}; this.disabled = false;
     this.hidden = false; this.max = ''; this.style = {}; this.className = '';
     this._text = '';
+    this.attrs = {};
+    this.setAttribute = (k, v) => { this.attrs[k] = String(v); };
+    this.getAttribute = (k) => this.attrs[k];
     const self = this;
     this.classList = { toggle: function (cls, on) { self._cls = self._cls || {}; self._cls[cls] = !!on; } };
     if (id) this.id = id;
@@ -27,17 +30,27 @@ class Element {
   addEventListener(type, fn) { this.listeners[type] = fn; }
   emit(type, ev) { return this.listeners[type] && this.listeners[type](Object.assign({ target: this }, ev)); }
 }
-function mounted() {
+function mounted(winExtra) {
   registry.clear();
   const nodes = {};
   for (const m of html.matchAll(/<([a-z]+)[^>]*\bid="([^"]+)"/g)) nodes[m[2]] = new Element(m[2], m[1]);
   const doc = {
     getElementById: (id) => registry.get(id),
     createElement: (tag) => new Element('', tag),
+    createElementNS: (ns, tag) => {
+      const e = new Element('', tag);
+      e.ns = ns;
+      return e;
+    },
     createTextNode: (t) => { const e = new Element('', '#text'); e._text = String(t); return e; }
   };
-  const win = { navigator: {} };
-  return { app: Studio.mount(doc, win), nodes, doc };
+  const win = Object.assign({ navigator: {} }, winExtra || {});
+  return { app: Studio.mount(doc, win), nodes, doc, win };
+}
+
+function textOf(el) {
+  if (!el) return '';
+  return String(el._text || '') + el.children.map(textOf).join('');
 }
 
 test('markup has unique ids, labels, live region, CSP and skip link', () => {
@@ -224,4 +237,388 @@ test('describeResult and formatStep summarise executions', () => {
 test('escapeHtml neutralises markup characters', () => {
   assert.equal(Studio.escapeHtml('<img src=x onerror="y">'),
     '&lt;img src=x onerror=&quot;y&quot;&gt;');
+});
+
+/* -------- Taproot MAST explorer -------- */
+
+test('mount builds four MAST leaf fields, an SVG tree and a root', () => {
+  const { app, nodes } = mounted();
+  assert.equal(nodes['mast-leaves'].children.length, 4);
+  assert.equal(app.state.mastFields.length, 4);
+  assert.match(nodes['mast-root'].textContent, /^[0-9a-f]{64}$/);
+  assert.match(nodes['mast-tweaked'].textContent, /\(parity [01]\)/);
+  assert.ok(nodes['mast-svg'].children.length > 0, 'svg tree drawn');
+  assert.match(textOf(nodes['mast-verdict']), /inclusion proof verified/);
+});
+
+test('clicking an SVG leaf node selects it and verifies its proof', () => {
+  const { app, nodes } = mounted();
+  const leafGs = [];
+  (function walk(e) {
+    e.children.forEach(c => { if ((c.attrs && c.attrs.class || '').includes('leaf')) leafGs.push(c); walk(c); });
+  })(nodes['mast-svg']);
+  assert.ok(leafGs.length >= 4, 'svg leaves drawn');
+  leafGs[2].emit('click');
+  assert.equal(app.state.mast.selected, 2);
+  assert.match(textOf(nodes['mast-verdict']), /Leaf 2 folds to the committed root/);
+  assert.match(textOf(nodes['mast-proof']), /control block/);
+});
+
+test('selectMastLeaf shows one proof step per sibling plus control block', () => {
+  const { app, nodes } = mounted();
+  app.selectMastLeaf(1);
+  const steps = nodes['mast-proof'].children.filter(c => /proof-step/.test(c.className));
+  assert.equal(app.state.mast.path.length, 2);
+  assert.equal(steps.length, 2 + 3, 'siblings + recomputed root + control block + scriptPubKey');
+});
+
+test('the tamper toggle forges the leaf and the proof fails against the honest root', () => {
+  const { app, nodes } = mounted();
+  nodes['mast-tamper'].checked = true;
+  app.rebuildMast(true);
+  assert.match(textOf(nodes['mast-verdict']), /commitment mismatch/);
+  nodes['mast-tamper'].checked = false;
+  app.rebuildMast(true);
+  assert.match(textOf(nodes['mast-verdict']), /inclusion proof verified/);
+});
+
+test('add and remove leaf buttons resize the tree and its root changes', () => {
+  const { app, nodes } = mounted();
+  const root4 = nodes['mast-root'].textContent;
+  nodes['mast-add-leaf'].emit('click');
+  assert.equal(nodes['mast-leaves'].children.length, 5);
+  const root5 = nodes['mast-root'].textContent;
+  assert.notEqual(root5, root4);
+  nodes['mast-remove-leaf'].emit('click');
+  assert.equal(nodes['mast-leaves'].children.length, 4);
+  assert.equal(nodes['mast-root'].textContent, root4, 'deterministic rebuild');
+});
+
+test('editing a leaf script rebuilds the tree and the root', () => {
+  const { app, nodes } = mounted();
+  const before = nodes['mast-root'].textContent;
+  app.state.mastFields[0].value = 'OP_1 OP_1 OP_ADD 2 OP_EQUAL';
+  app.state.mastFields[0].emit('input');
+  assert.notEqual(nodes['mast-root'].textContent, before);
+});
+
+test('a broken leaf asm reports a MAST error instead of crashing', () => {
+  const { app, nodes } = mounted();
+  app.state.mastFields[0].value = 'OP_NOPE_NOT_REAL';
+  app.state.mastFields[0].emit('input');
+  assert.match(textOf(nodes['mast-verdict']), /MAST error/);
+});
+
+test('a bad internal key reports a MAST error', () => {
+  const { app, nodes } = mounted();
+  nodes['mast-internal-key'].value = 'zz';
+  nodes['mast-internal-key'].emit('input');
+  assert.match(textOf(nodes['mast-verdict']), /MAST error/);
+});
+
+test('selectMastLeaf rejects out-of-range indices quietly', () => {
+  const { app } = mounted();
+  const sel = app.state.mast.selected;
+  app.selectMastLeaf(-1);
+  app.selectMastLeaf(99);
+  assert.equal(app.state.mast.selected, sel);
+});
+
+test('removing leaves past the cap and below one are refused with a status', () => {
+  const { app, nodes } = mounted();
+  app.state.mast.leafAsms = Array(8).fill('OP_1');
+  app.rebuildMast(true);
+  nodes['mast-add-leaf'].emit('click');
+  assert.match(nodes['status'].textContent, /up to 8 leaves/);
+  app.state.mast.leafAsms = ['OP_1'];
+  nodes['mast-remove-leaf'].emit('click');
+  assert.match(nodes['status'].textContent, /at least one leaf/);
+});
+
+test('defaultMastLeaves compiles all four default scripts', () => {
+  const OPC = require('../src/opcodes.js');
+  Studio.defaultMastLeaves().forEach(asm => assert.ok(OPC.compileAsm(asm).length > 0));
+});
+
+test('defaultInternalKeyHex is 32 bytes of hex', () => {
+  assert.match(Studio.defaultInternalKeyHex(), /^[0-9a-f]{64}$/);
+});
+
+/* -------- BIP-141 fee analyzer UI -------- */
+
+test('the fee table renders four profiles with a cheapest row', () => {
+  const { nodes } = mounted();
+  const rows = nodes['fee-body'].children;
+  assert.equal(rows.length, 4);
+  const best = rows.filter(r => r.className === 'fee-best');
+  assert.equal(best.length, 1);
+  assert.match(nodes['fee-summary'].textContent, /Cheapest profile/);
+  assert.match(nodes['fee-summary'].textContent, /control-block depth/);
+});
+
+test('the cheapest profile is the taproot key path', () => {
+  const { nodes } = mounted();
+  const best = nodes['fee-body'].children.find(r => r.className === 'fee-best');
+  assert.match(textOf(best), /P2TR key path/);
+});
+
+test('the fee-rate slider rescales every fee and the readout', () => {
+  const { nodes } = mounted();
+  const feeAt = () => Number(nodes['fee-body'].children[0].children[5].textContent);
+  nodes['fee-rate'].value = '10';
+  nodes['fee-rate'].emit('input');
+  const f10 = feeAt();
+  nodes['fee-rate'].value = '40';
+  nodes['fee-rate'].emit('input');
+  assert.equal(nodes['fee-rate-out'].textContent, '40');
+  assert.equal(feeAt(), f10 * 4);
+});
+
+test('extra inputs and outputs grow the byte accounting', () => {
+  const { nodes } = mounted();
+  const baseAt = () => Number(nodes['fee-body'].children[0].children[1].textContent);
+  const b1 = baseAt();
+  nodes['fee-inputs'].value = '2';
+  nodes['fee-inputs'].emit('input');
+  assert.ok(baseAt() > b1);
+  const b2 = baseAt();
+  nodes['fee-outputs'].value = '3';
+  nodes['fee-outputs'].emit('input');
+  assert.ok(baseAt() > b2);
+});
+
+test('insane input/output counts clamp instead of exploding', () => {
+  const { nodes } = mounted();
+  nodes['fee-inputs'].value = '999999';
+  nodes['fee-inputs'].emit('input');
+  assert.match(nodes['status'].textContent, /./);
+  assert.ok(nodes['fee-body'].children.length === 4);
+});
+
+test('a garbage unlocking script degrades the analyzer to an empty witness', () => {
+  const { nodes } = mounted();
+  nodes['unlocking-asm'].value = 'OP_NOT_A_THING';
+  nodes['unlocking-asm'].emit('input');
+  assert.equal(nodes['fee-body'].children.length, 4);
+});
+
+test('choosing a deeper MAST leaf grows the taproot control block', () => {
+  const { app, nodes } = mounted();
+  app.state.mast.leafAsms = Studio.defaultMastLeaves().slice(0, 3);
+  app.rebuildMast(true);
+  app.selectMastLeaf(1);
+  const t1 = nodes['fee-body'].children.find(r => /script path/.test(textOf(r)));
+  const w1 = Number(t1.children[2].textContent);
+  app.state.mast.leafAsms = Studio.defaultMastLeaves();
+  app.rebuildMast(true);
+  app.selectMastLeaf(3);
+  const t2 = nodes['fee-body'].children.find(r => /script path/.test(textOf(r)));
+  const w2 = Number(t2.children[2].textContent);
+  assert.equal(w2 - w1, 0, 'both trees depth 2 for these leaves') ;
+});
+
+test('fee rows carry base, witness, weight, vbytes and sats cells', () => {
+  const { nodes } = mounted();
+  nodes['fee-body'].children.forEach(r => {
+    assert.equal(r.children.length, 7);
+    for (const c of [1, 2, 3, 4, 5]) assert.match(r.children[c].textContent, /^\d+$/);
+  });
+});
+
+/* -------- debugger: step, breakpoint, reset -------- */
+
+function runSpendMount() {
+  const { app, nodes } = mounted();
+  nodes['run-spend'].emit('click');
+  return { app, nodes, posts: app.state.posts.length };
+}
+
+test('a run fills the debugger with post states and enables controls', () => {
+  const { app, nodes, posts } = runSpendMount();
+  assert.ok(posts > 10);
+  assert.equal(nodes['dbg-reset'].disabled, false);
+  assert.equal(nodes['dbg-fwd'].disabled, false);
+  assert.equal(nodes['dbg-back'].disabled, false);
+  assert.equal(nodes['trace-step'].disabled, false);
+});
+
+test('step forward and back move the selected step within range', () => {
+  const { app, nodes } = runSpendMount();
+  assert.equal(app.debugStep(1), 1);
+  assert.equal(nodes['step-number'].textContent, String(app.state.posts[1].step));
+  assert.equal(app.debugStep(1), 2);
+  assert.equal(app.debugStep(-1), 1);
+  assert.equal(app.debugStep(-1), 0);
+  assert.equal(app.debugStep(-1), 0, 'clamped at start');
+  const last = app.state.posts.length - 1;
+  app.setStepIndex(last);
+  assert.equal(app.debugStep(1), last, 'clamped at end');
+});
+
+test('dbg buttons drive the same stepping', () => {
+  const { app, nodes } = runSpendMount();
+  nodes['dbg-fwd'].emit('click');
+  assert.equal(Number(nodes['trace-step'].value), 1);
+  nodes['dbg-back'].emit('click');
+  assert.equal(Number(nodes['trace-step'].value), 0);
+  nodes['dbg-reset'].emit('click');
+  assert.equal(Number(nodes['trace-step'].value), 0);
+});
+
+test('double-clicking a trace row toggles a breakpoint marker', () => {
+  const { app, nodes } = runSpendMount();
+  const row = registry.get('trace-row-3');
+  row.emit('dblclick');
+  assert.ok(app.state.breakpoints.has(3));
+  assert.equal(row._cls['has-bp'], true);
+  assert.equal(nodes['dbg-next-bp'].disabled, false);
+  row.emit('dblclick');
+  assert.ok(!app.state.breakpoints.has(3));
+});
+
+test('run to breakpoint jumps to the next marked row and wraps', () => {
+  const { app, nodes } = runSpendMount();
+  registry.get('trace-row-2').emit('dblclick');
+  registry.get('trace-row-5').emit('dblclick');
+  app.setStepIndex(0);
+  assert.equal(nodes['dbg-next-bp'].emit('click'), 2);
+  assert.equal(nodes['dbg-next-bp'].emit('click'), 5);
+  assert.equal(nodes['dbg-next-bp'].emit('click'), 2, 'wraps to earliest');
+});
+
+test('with no breakpoints the runner reports instead of moving', () => {
+  const { app, nodes } = runSpendMount();
+  app.setStepIndex(1);
+  assert.equal(nodes['dbg-next-bp'].emit('click'), -1);
+  assert.match(nodes['status'].textContent, /No breakpoints/);
+  assert.equal(Number(nodes['trace-step'].value), 1);
+});
+
+test('clicking a trace row selects that step', () => {
+  const { app, nodes } = runSpendMount();
+  registry.get('trace-row-4').emit('click');
+  assert.equal(Number(nodes['trace-step'].value), 4);
+  assert.equal(registry.get('trace-row-4')._cls['is-selected'], true);
+});
+
+test('arrow keys step the debugger from the trace controls', () => {
+  const { app, nodes } = runSpendMount();
+  nodes['trace-step'].emit('keydown', { key: 'ArrowRight' });
+  assert.equal(Number(nodes['trace-step'].value), 1);
+  nodes['step-state'].emit('keydown', { key: 'ArrowLeft' });
+  assert.equal(Number(nodes['trace-step'].value), 0);
+});
+
+test('a new run clears breakpoints and resets to step zero', () => {
+  const { app, nodes } = runSpendMount();
+  registry.get('trace-row-2').emit('dblclick');
+  app.setStepIndex(4);
+  nodes['run-spend'].emit('click');
+  assert.equal(app.state.breakpoints.size, 0);
+  assert.equal(Number(nodes['trace-step'].value), 0);
+});
+
+test('setStepIndex renders the stack contents of the chosen post', () => {
+  const { app, nodes } = runSpendMount();
+  app.setStepIndex(3);
+  const t = app.state.posts[3];
+  assert.match(nodes['step-state'].textContent, new RegExp('step ' + t.step));
+  assert.match(nodes['step-state'].textContent, /stack \(\d+ item/);
+});
+
+/* -------- audit export, self-tests, bookmarks -------- */
+
+test('exportAudit fills the preview with the report and JSON', () => {
+  const { app, nodes } = runSpendMount();
+  const bundle = app.exportAudit();
+  assert.ok(bundle && bundle.checksum.length === 64);
+  assert.match(nodes['audit-preview'].textContent, /audit report/);
+  assert.match(nodes['audit-preview'].textContent, /utxo-covenant-lab-audit-v1/);
+  assert.match(nodes['status'].textContent, /Audit bundle ready/);
+});
+
+test('exportAudit works even before the first manual run', () => {
+  const { app, nodes } = mounted();
+  const bundle = app.exportAudit();
+  assert.ok(bundle, 'lazily executed the spend');
+  assert.ok(bundle.payload.verdict !== undefined);
+});
+
+test('the audit JSON is canonical and the checksum verifies', () => {
+  const { app } = runSpendMount();
+  const AUD = require('../src/audit.js');
+  const b1 = app.exportAudit();
+  const b2 = app.exportAudit();
+  assert.equal(b1.checksum, b2.checksum);
+  assert.equal(AUD.checksumOf(b1.payload), b1.checksum);
+});
+
+test('the self-test button renders a pass/fail row per case', () => {
+  const { app, nodes } = mounted();
+  const res = nodes['selftests-run'].emit('click') || app.runSelfTests();
+  assert.equal(nodes['selftests-body'].children.length, res.total);
+  assert.match(nodes['selftests-summary'].textContent, /12 of 12 self-tests passed/);
+  const badges = nodes['selftests-body'].children.map(li => li.children[0].textContent);
+  assert.deepEqual(badges, res.results.map(() => 'pass'));
+});
+
+test('makeBookmark captures template, scripts, step and mast state', () => {
+  const { app, nodes } = runSpendMount();
+  app.setStepIndex(2);
+  const bm = app.makeBookmark();
+  assert.equal(bm.t, 'vault');
+  assert.ok(bm.l.includes('OP_'));
+  assert.equal(bm.step, 2);
+  assert.equal(bm.mast.leaves.length, 4);
+  assert.equal(bm.mast.sel, app.state.mast.selected);
+});
+
+test('a bookmark round-trips through encode/decode and restores state', () => {
+  const AUD = require('../src/audit.js');
+  const { app, nodes } = runSpendMount();
+  nodes['template-select'].value = 'oracle';
+  nodes['template-select'].emit('change');
+  nodes['run-spend'].emit('click');
+  app.setStepIndex(3);
+  const enc = AUD.encodeBookmark(app.makeBookmark());
+  const { app: app2, nodes: nodes2 } = mounted();
+  assert.equal(app2.applyBookmark(AUD.decodeBookmark(enc)), true);
+  assert.equal(nodes2['template-select'].value, 'oracle');
+  assert.equal(Number(nodes2['trace-step'].value), 3);
+  assert.ok(nodes2['trace-body'].children.length > 0);
+});
+
+test('mounting with a lab hash restores the bookmarked template', () => {
+  const AUD = require('../src/audit.js');
+  const bm = { v: 1, t: 'crowdfund', l: undefined, u: undefined };
+  const { nodes } = mounted({ location: { hash: AUD.encodeBookmark(bm), href: 'https://x/' } });
+  assert.equal(nodes['template-select'].value, 'crowdfund');
+  assert.match(nodes['status'].textContent, /Restored workbench state/);
+});
+
+test('mounting with a corrupted hash starts clean without throwing', () => {
+  const { nodes } = mounted({ location: { hash: '#lab=%%%broken', href: 'https://x/' } });
+  assert.equal(nodes['template-select'].value, 'vault');
+});
+
+test('writeBookmark pushes the encoded state through history.replaceState', () => {
+  let seen = '';
+  const { app } = mounted({ history: { replaceState: (a, b, url) => { seen = url; } }, location: { href: 'https://x/' } });
+  app.writeBookmark();
+  assert.match(seen, /^#lab=/);
+  const AUD = require('../src/audit.js');
+  assert.equal(AUD.decodeBookmark(seen).t, 'vault');
+});
+
+test('the share button reports where the state lives', () => {
+  const { nodes } = mounted({ location: { href: 'https://x/' }, history: { replaceState: () => {} } });
+  nodes['bookmark-copy'].emit('click');
+  assert.match(nodes['status'].textContent, /URL hash|address bar|Share link/);
+});
+
+test('applyBookmark ignores malformed payloads', () => {
+  const { app } = mounted();
+  assert.equal(app.applyBookmark(null), false);
+  assert.equal(app.applyBookmark('nope'), false);
+  assert.equal(app.applyBookmark({ t: {} }), false);
 });

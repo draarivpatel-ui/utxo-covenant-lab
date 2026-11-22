@@ -392,6 +392,19 @@
     return mod(a.x, N) === parsed.r;
   }
 
+  /* BIP-340 style x-only key lift: recover the curve point for an x
+     coordinate, choosing the even-Y representative. Used by the Taproot
+     tweak math in src/taproot.js. */
+  function liftX(xBytes) {
+    var x = bytesToBigint(toBytes(xBytes), false);
+    if (x >= P) throw new Error('x coordinate out of range');
+    var alpha = mod(x * x * x + 7n, P);
+    var y = modPow(alpha, (P + 1n) / 4n, P);
+    if ((y * y) % P !== alpha) throw new Error('x coordinate not on curve');
+    if ((y & 1n) === 1n) y = P - y;
+    return { X: x, Y: y, Z: 1n };
+  }
+
   /* RFC 6979 deterministic ECDSA signing, used only to build demo fixtures. */
   function signEcdsa(digest, d) {
     var h1 = bytesToBigint(toBytes(digest).slice(0, 32), false);
@@ -438,7 +451,9 @@
       P: P, N: N, G: G, pubkeyFromPrivate: pubkeyFromPrivate,
       pubkeyToPoint: pubkeyToPoint, verifyEcdsa: verifyEcdsa,
       signEcdsa: signEcdsa, encodeDer: encodeDer, parseDer: parseDer,
-      bigintToBytes: bigintToBytes, bytesToBigint: bytesToBigint
+      bigintToBytes: bigintToBytes, bytesToBigint: bytesToBigint,
+      scalarMul: scalarMul, pointAdd: jAdd, pointAffine: affine,
+      liftX: liftX, modPow: modPow, modInv: modInv
     }
   };
 });
