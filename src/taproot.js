@@ -76,8 +76,12 @@
   function tapTweak(internalKeyX, merkleRoot) {
     var p = C.toBytes(internalKeyX);
     if (p.length !== 32) throw new Error('internal key must be 32 bytes (x-only)');
-    var msg = merkleRoot === null || merkleRoot === undefined
-      ? p : concat(p, C.toBytes(merkleRoot));
+    var msg = p;
+    if (merkleRoot !== null && merkleRoot !== undefined) {
+      var rootBytes = C.toBytes(merkleRoot);
+      if (rootBytes.length !== 32) throw new Error('merkle root must be a 32-byte hash');
+      msg = concat(p, rootBytes);
+    }
     return taggedHash(TAPTWEAK_TAG, msg);
   }
 
@@ -215,7 +219,9 @@
 
   /* SegWit v1 scriptPubKey: OP_1 <32-byte output key>. */
   function scriptPubKey(outputKeyX) {
-    return concat(Uint8Array.of(0x51, 0x20), C.toBytes(outputKeyX));
+    var key = C.toBytes(outputKeyX);
+    if (key.length !== 32) throw new Error('output key must be a 32-byte x-only witness program');
+    return concat(Uint8Array.of(0x51, 0x20), key);
   }
 
   /* ---- control blocks ---- */

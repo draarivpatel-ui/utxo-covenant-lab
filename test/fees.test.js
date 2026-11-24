@@ -246,3 +246,17 @@ test('crowdfund multi-input spend scales the witness per input', () => {
   assert.ok(sw.witnessBytes > t.unlockingScript.length * 3);
   assert.ok(sw.vbytes > 0);
 });
+
+test('regression: sizing primitives reject fractional and nonfinite dimensions', () => {
+  assert.throws(() => FEES.pushPrefixSize(1.5), /non-negative integer/);
+  assert.throws(() => FEES.pushPrefixSize(NaN), /non-negative integer/);
+  assert.throws(() => FEES.weightOf(-1, 0), /non-negative finite/);
+  assert.throws(() => FEES.weightOf(1.5, 0), /non-negative finite/);
+  assert.throws(() => FEES.vbytesOf(Infinity), /non-negative finite/);
+});
+
+test('regression: analyzeSpend rejects nonfinite counts and depths instead of emitting NaN fees', () => {
+  for (const over of [{ inputs: NaN }, { outputs: Infinity }, { mastDepth: NaN }]) {
+    assert.throws(() => FEES.analyzeSpend(Object.assign({ inputs: 1, outputs: 1, feeRateSatVb: 1 }, over)), /finite/);
+  }
+});

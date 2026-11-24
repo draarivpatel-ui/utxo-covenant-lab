@@ -490,3 +490,14 @@ test('scriptPubKey is OP_1 followed by a 32-byte push', () => {
   assert.equal(spk[1], 0x20);
   assert.equal(spk.length, 34);
 });
+
+test('regression: tapTweak rejects malformed Merkle root lengths', () => {
+  const key = h2b(V.keyOnly.internal);
+  assert.throws(() => TAP.tapTweak(key, new Uint8Array(31)), /32-byte/);
+  assert.throws(() => TAP.tapTweak(key, new Uint8Array(33)), /32-byte/);
+});
+
+test('regression: scriptPubKey rejects malformed witness program lengths', () => {
+  assert.throws(() => TAP.scriptPubKey(new Uint8Array(31)), /32-byte/);
+  assert.throws(() => TAP.scriptPubKey(new Uint8Array(33)), /32-byte/);
+});

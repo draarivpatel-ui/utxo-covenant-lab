@@ -53,7 +53,7 @@
      1-byte length up to 75, then PUSHDATA1/2/4. */
   function pushPrefixSize(len) {
     var n = Number(len);
-    if (n < 0) throw new Error('negative push length');
+    if (!Number.isInteger(n) || n < 0) throw new Error('push length needs a non-negative integer');
     if (n <= 75) return 1;
     if (n <= 0xff) return 2;
     if (n <= 0xffff) return 3;
@@ -84,11 +84,16 @@
     return total;
   }
 
+  function nonNegativeFinite(v, label) {
+    var n = Number(v);
+    if (!Number.isInteger(n) || n < 0) throw new RangeError(label + ' needs a non-negative finite integer');
+    return n;
+  }
   function weightOf(baseBytes, witnessBytes) {
-    return baseBytes * 4 + witnessBytes;
+    return nonNegativeFinite(baseBytes, 'base bytes') * 4 + nonNegativeFinite(witnessBytes, 'witness bytes');
   }
   function vbytesOf(weight) {
-    return Math.ceil(weight / 4);
+    return Math.ceil(nonNegativeFinite(weight, 'weight') / 4);
   }
   function feeOf(vbytes, satPerVb) {
     var rate = Number(satPerVb);
@@ -122,12 +127,18 @@
    */
   function analyzeSpend(opts) {
     var o = opts || {};
-    var inputs = Math.max(1, Math.floor(Number(o.inputs === undefined ? 1 : o.inputs)));
-    var outputs = Math.max(0, Math.floor(Number(o.outputs === undefined ? 1 : o.outputs)));
+    function countField(value, fallback, minimum, label) {
+      var raw = value === undefined ? fallback : value;
+      var n = Number(raw);
+      if (!Number.isFinite(n)) throw new RangeError(label + ' must be finite');
+      return Math.max(minimum, Math.floor(n));
+    }
+    var inputs = countField(o.inputs, 1, 1, 'inputs');
+    var outputs = countField(o.outputs, 1, 0, 'outputs');
     var unlocking = C.toBytes(o.unlockingScript || new Uint8Array());
     var locking = C.toBytes(o.lockingScript || new Uint8Array());
     var rate = o.feeRateSatVb === undefined ? 10 : Number(o.feeRateSatVb);
-    var mastDepth = Math.max(0, Math.floor(Number(o.mastDepth || 0)));
+    var mastDepth = countField(o.mastDepth, 0, 0, 'mastDepth');
 
     var items = witnessItems(unlocking);
     var witnessStack = witnessStackBytes(items);
