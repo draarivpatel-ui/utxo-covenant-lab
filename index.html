@@ -113,7 +113,8 @@
         <button type="button" id="dbg-back">Step back</button>
         <button type="button" id="dbg-fwd">Step forward</button>
         <button type="button" id="dbg-next-bp">Run to breakpoint</button>
-        <span id="dbg-note" class="note">Click a trace row to select it; double-click to toggle a breakpoint. Left and right arrows step when the viewer is focused.</span>
+        <button type="button" id="dbg-toggle-bp" aria-pressed="false">Set breakpoint</button>
+        <span id="dbg-note" class="note">Click a trace row to select it; use the breakpoint button or double-click a row to toggle a breakpoint. Left and right arrows step when the viewer is focused.</span>
       </div>
       <label for="trace-step">Instruction <output id="step-number" for="trace-step">0</output></label>
       <input type="range" id="trace-step" min="0" max="0" value="0" disabled>

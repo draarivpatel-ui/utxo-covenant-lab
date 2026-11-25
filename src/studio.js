@@ -348,6 +348,10 @@
       var empty = !state.posts.length;
       ['dbg-reset', 'dbg-back', 'dbg-fwd'].forEach(function (id) { $(id).disabled = empty; });
       $('dbg-next-bp').disabled = empty || state.breakpoints.size === 0;
+      $('dbg-toggle-bp').disabled = empty;
+      var on = !empty && state.breakpoints.has(currentStepIndex());
+      $('dbg-toggle-bp').setAttribute('aria-pressed', on ? 'true' : 'false');
+      $('dbg-toggle-bp').textContent = on ? 'Clear breakpoint' : 'Set breakpoint';
     }
 
     function renderTrace(r) {
@@ -388,6 +392,7 @@
           row.classList.toggle('has-bp', state.breakpoints.has(i));
         }
       });
+      updateDebugButtons();
     }
 
     function runSpend() {
@@ -536,6 +541,13 @@
           (onPathNodes[i] ? ' on-path' : '') +
           (n === pathLeaf ? ' selected' : '') +
           (n === pathLeaf && state.mast.tampered ? ' tampered' : '') });
+        if (n.type === 'leaf') {
+          g.setAttribute('tabindex', '0');
+          g.setAttribute('focusable', 'true');
+          g.setAttribute('role', 'button');
+          g.setAttribute('aria-label', 'Select leaf ' + n.index + ' in the Taproot MAST tree');
+          g.setAttribute('data-mast-leaf-index', String(n.index));
+        }
         var p = pos[i];
         var hashText = hex(n.hash).slice(0, 8);
         if (n.type === 'leaf') {
@@ -546,6 +558,13 @@
           t2.textContent = hashText + '...';
           g.appendChild(t1); g.appendChild(t2);
           g.addEventListener('click', (function (idx) { return function () { selectMastLeaf(idx); }; })(n.index));
+          g.addEventListener('keydown', (function (idx) {
+            return function (ev) {
+              if (!ev || (ev.key !== 'Enter' && ev.key !== ' ' && ev.key !== 'Spacebar')) return;
+              if (ev.preventDefault) ev.preventDefault();
+              selectMastLeaf(idx, false, true);
+            };
+          })(n.index));
         } else {
           g.appendChild(svgNode('circle', { cx: p.x, cy: p.y, r: i === 0 ? 22 : 17 }));
           var t = svgNode('text', { x: p.x, y: p.y + 4 });
@@ -568,7 +587,7 @@
       return set;
     }
 
-    function selectMastLeaf(index, quietDraw) {
+    function selectMastLeaf(index, quietDraw, focusAfter) {
       var tree = state.mast.tree;
       if (!tree) return;
       var leaves = TAP.leavesOf(tree);
@@ -621,6 +640,11 @@
           'a different root: the leaf or path was tampered with.')));
       if (v.style) v.style.color = ok ? '' : 'var(--error)';
       if (!quietDraw) drawMastTree();
+      if (focusAfter) {
+        var svg = $('mast-svg');
+        var leafEl = svg && svg.querySelector ? svg.querySelector('[data-mast-leaf-index="' + index + '"]') : null;
+        if (leafEl && leafEl.focus) leafEl.focus();
+      }
       renderFees();
       scheduleBookmark();
     }
@@ -851,8 +875,9 @@
     $('unlocking-asm').addEventListener('input', function () { renderFees(); scheduleBookmark(); });
     $('tx-output-mode').addEventListener('change', function () {
       $('output-bytecode-row').hidden = $('tx-output-mode').value !== 'custom';
+      scheduleBookmark();
     });
-    ['tx-locktime', 'tx-sequence', 'tx-input-value', 'tx-output-value'].forEach(function (id) {
+    ['tx-locktime', 'tx-sequence', 'tx-input-value', 'tx-output-value', 'tx-token-amount', 'tx-output-bytecode'].forEach(function (id) {
       $(id).addEventListener('input', function () { updateFee(); scheduleBookmark(); });
     });
     $('trace-step').addEventListener('input', renderStep);
@@ -860,6 +885,11 @@
     $('dbg-back').addEventListener('click', function () { debugStep(-1); });
     $('dbg-fwd').addEventListener('click', function () { debugStep(1); });
     $('dbg-next-bp').addEventListener('click', debugToBreakpoint);
+    $('dbg-toggle-bp').addEventListener('click', function () {
+      if (!state.posts.length) return;
+      toggleBreakpointAt(currentStepIndex());
+      renderStep();
+    });
     $('step-state').addEventListener('keydown', function (ev) {
       if (ev && ev.key === 'ArrowLeft') { debugStep(-1); if (ev.preventDefault) ev.preventDefault(); }
       if (ev && ev.key === 'ArrowRight') { debugStep(1); if (ev.preventDefault) ev.preventDefault(); }

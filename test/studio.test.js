@@ -264,6 +264,28 @@ test('clicking an SVG leaf node selects it and verifies its proof', () => {
   assert.match(textOf(nodes['mast-proof']), /control block/);
 });
 
+test('SVG leaf nodes expose button semantics and keyboard selection', () => {
+  const { app, nodes } = mounted();
+  const leafGs = [];
+  (function walk(e) {
+    e.children.forEach(c => { if ((c.attrs && c.attrs.class || '').includes('leaf')) leafGs.push(c); walk(c); });
+  })(nodes['mast-svg']);
+  assert.ok(leafGs.length >= 4, 'svg leaves drawn');
+  assert.equal(leafGs[2].attrs.role, 'button');
+  assert.equal(leafGs[2].attrs.tabindex, '0');
+  assert.match(leafGs[2].attrs['aria-label'], /Select leaf 2/);
+  leafGs[2].emit('keydown', { key: 'Enter', preventDefault: () => {} });
+  assert.equal(app.state.mast.selected, 2);
+  assert.match(textOf(nodes['mast-verdict']), /Leaf 2 folds to the committed root/);
+});
+
+test('the skip link stays inside the viewport while visually hidden', () => {
+  const css = readFileSync(join(__dirname, '..', 'styles.css'), 'utf8');
+  assert.match(css, /\.skip-link \{[^}]*width: 1px/);
+  assert.match(css, /\.skip-link \{[^}]*clip-path: inset\(50%\)/);
+  assert.doesNotMatch(css, /left: -9999px/);
+});
+
 test('selectMastLeaf shows one proof step per sibling plus control block', () => {
   const { app, nodes } = mounted();
   app.selectMastLeaf(1);
@@ -476,6 +498,21 @@ test('double-clicking a trace row toggles a breakpoint marker', () => {
   assert.ok(!app.state.breakpoints.has(3));
 });
 
+test('the breakpoint toggle button exposes the same action to keyboards', () => {
+  const { app, nodes } = runSpendMount();
+  const btn = nodes['dbg-toggle-bp'];
+  assert.equal(btn.disabled, false);
+  assert.equal(btn.attrs['aria-pressed'], 'false');
+  btn.emit('click');
+  assert.ok(app.state.breakpoints.has(0));
+  assert.equal(btn.attrs['aria-pressed'], 'true');
+  assert.equal(btn.textContent, 'Clear breakpoint');
+  btn.emit('click');
+  assert.ok(!app.state.breakpoints.has(0));
+  assert.equal(btn.attrs['aria-pressed'], 'false');
+  assert.equal(btn.textContent, 'Set breakpoint');
+});
+
 test('run to breakpoint jumps to the next marked row and wraps', () => {
   const { app, nodes } = runSpendMount();
   registry.get('trace-row-2').emit('dblclick');
@@ -599,6 +636,19 @@ test('mounting with a lab hash restores the bookmarked template', () => {
 test('mounting with a corrupted hash starts clean without throwing', () => {
   const { nodes } = mounted({ location: { hash: '#lab=%%%broken', href: 'https://x/' } });
   assert.equal(nodes['template-select'].value, 'vault');
+});
+
+test('token amount, output bytecode and output mode edits schedule bookmark writes', () => {
+  let timers = 0;
+  const { nodes } = mounted({
+    setTimeout: () => { timers++; return 1; },
+    clearTimeout: () => {}
+  });
+  const before = timers;
+  nodes['tx-token-amount'].emit('input');
+  nodes['tx-output-bytecode'].emit('input');
+  nodes['tx-output-mode'].emit('change');
+  assert.equal(timers, before + 3);
 });
 
 test('writeBookmark pushes the encoded state through history.replaceState', () => {
