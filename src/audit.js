@@ -223,7 +223,7 @@
   }
   function decodeBookmark(hash) {
     var h = String(hash || '');
-    if (h.indexOf('#lab=') !== 0) return null;
+    if (h.indexOf('#lab=') !== 0 || h.length > 262144) return null;
     try {
       var obj = JSON.parse(utf8Decode(base64urlDecode(h.slice(5))));
       return obj && typeof obj === 'object' ? obj : null;

@@ -211,6 +211,14 @@ test('decodeBookmark ignores non-lab hashes and corrupted payloads', () => {
   assert.equal(AUD.decodeBookmark('#lab=%%%'), null);
 });
 
+test('decodeBookmark refuses oversized hostile fragments before decoding', () => {
+  const acceptable = { x: 'A'.repeat(1000) };
+  assert.deepEqual(AUD.decodeBookmark(AUD.encodeBookmark(acceptable)), acceptable);
+  const oversized = { x: 'A'.repeat(200000) };
+  assert.ok(AUD.encodeBookmark(oversized).length > 262144);
+  assert.equal(AUD.decodeBookmark(AUD.encodeBookmark(oversized)), null);
+});
+
 test('multibyte text survives the bookmark round-trip', () => {
   const state = { note: 'covenant: 900000 sats' };
   assert.deepEqual(AUD.decodeBookmark(AUD.encodeBookmark(state)), state);

@@ -41,7 +41,7 @@ npm test
 python3 -m http.server 8000
 ```
 
-The suite is 401 tests, all passing: crypto and BIP-341 vectors, opcode and consensus bounds, template fixtures, Taproot trees and control blocks, BIP-141 weight math, audit determinism, debugger helpers, bookmarking, UI and hygiene checks.
+The suite is 402 tests, all passing: crypto and BIP-341 vectors, opcode and consensus bounds, template fixtures, Taproot trees and control blocks, BIP-141 weight math, audit determinism, debugger helpers, bookmarking, UI and hygiene checks.
 
 Open the server URL. The page is all classic scripts and also runs from `file://`. All evaluation stays local; fonts are self hosted with their license in `fonts/OFL.txt`. A headless Chromium audit at 1440x900 and 390x844 exercised every panel with zero console errors, zero page errors, zero external requests and zero horizontal overflow.
 
