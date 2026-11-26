@@ -49,15 +49,15 @@ tr.is-selected td { background: #d3e2d7; }
 
 /* Taproot MAST explorer */
 .mast-grid { display: grid; grid-template-columns: 0.9fr 1.1fr; gap: 36px; align-items: start; }
-.mast-editor { display: grid; gap: 14px; }
+.mast-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .mast-leaf-field { margin: 0 0 4px; }
 .mast-leaf-field textarea { min-height: 64px; }
 .mast-controls { display: flex; flex-wrap: wrap; gap: 10px; }
 .mast-controls button { background: var(--surface); color: var(--ink); border-color: var(--line); }
 .mast-controls button:hover { background: #d3e2d7; }
-.mast-tamper { display: flex; gap: 10px; align-items: flex-start; }
-.mast-tamper input { width: auto; min-height: 0; margin-top: 3px; }
-.mast-tamper label { margin: 0; }
+.mast-tamper { display: flex; gap: 10px; align-items: center; min-height: 32px; }
+.mast-tamper input { width: 18px; height: 18px; min-height: 0; margin: 0; flex: 0 0 auto; }
+.mast-tamper label { display: inline-flex; align-items: center; min-height: 24px; padding-block: 4px; margin: 0; }
 #mast-svg { display: block; width: 100%; height: auto; min-height: 200px; }
 #mast-svg .mast-edge { stroke: var(--line); stroke-width: 2; }
 #mast-svg .mast-edge.on-path { stroke: var(--accent); stroke-width: 3; }
@@ -106,3 +106,27 @@ tr.has-bp.is-selected td { background: #d3e2d7; }
   .mast-grid, .fee-controls { grid-template-columns: 1fr; }
   .mast-stats { grid-template-columns: 1fr; }
 }
+
+@media print {
+  :root { --paper: #ffffff; --surface: #ffffff; --ink: #1f2927; --muted: #4c5852; --line: #aeb9b1; --accent: #245d49; --error: #8f2924; }
+  body { background: #ffffff; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  header, main, noscript, footer { width: 100%; margin-inline: 0; }
+  header { padding: 0 0 8mm; border-bottom: 2px solid var(--ink); }
+  section { padding: 6mm 0; break-inside: avoid; }
+  button, .audit-controls, .mast-tamper, .debug-controls { display: none !important; }
+  input, select, textarea { min-height: 0; padding: 4px 0; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; color: var(--ink); }
+  textarea { field-sizing: content; resize: none; }
+  input[type="range"] { display: none; }
+  .input-controls, .tx-fields, .inspection-grid, .mast-grid, .fee-controls { display: block; }
+  .tx-fields > *, .fee-controls > * { margin-bottom: 4mm; }
+  .mast-editor > *, .mast-leaf-field, .mast-editor input, .mast-editor textarea { min-width: 0; max-width: 100%; }
+  .table-scroll { max-height: none; overflow-x: auto; overflow-y: visible; }
+  pre { max-height: none; overflow: visible; background: #ffffff; border: 1px solid var(--line); border-radius: 0; }
+  thead { position: static; }
+  table { font-size: 0.68rem; }
+  th, td { padding: 5px 6px; }
+  tr, .stats div, .selftests li, .mast-proof .proof-step { break-inside: avoid; }
+  .stats div, .selftests li, .mast-proof .proof-step { background: #ffffff; }
+  footer { padding-bottom: 0; }
+}
+@page { margin: 11mm; }

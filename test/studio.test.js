@@ -284,6 +284,10 @@ test('the skip link stays inside the viewport while visually hidden', () => {
   assert.match(css, /\.skip-link \{[^}]*width: 1px/);
   assert.match(css, /\.skip-link \{[^}]*clip-path: inset\(50%\)/);
   assert.doesNotMatch(css, /left: -9999px/);
+  assert.match(css, /\.mast-tamper label\s*\{[^}]*min-height:\s*24px/, 'tamper label must be a WCAG-sized click target');
+  assert.match(css, /@media\s+print\b[\s\S]*button[\s\S]*display:\s*none/, 'print CSS must hide buttons');
+  assert.match(css, /@media\s+print\b[\s\S]*overflow-x:\s*auto/, 'print tables must not widen the page');
+  assert.match(css, /\.mast-editor\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/, 'MAST editor grid must shrink instead of widening print');
 });
 
 test('selectMastLeaf shows one proof step per sibling plus control block', () => {
