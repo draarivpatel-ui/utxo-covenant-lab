@@ -4,7 +4,7 @@
   "description": "Zero-dependency Bitcoin Cash covenant workbench: CashVM interpreter, script assembler, secp256k1 and hashing primitives, five adversarial covenant templates, and an offline lab UI.",
   "main": "src/vm.js",
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test"
   },
   "license": "MIT"
 }
