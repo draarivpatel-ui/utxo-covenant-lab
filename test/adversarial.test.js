@@ -59,11 +59,12 @@ test('OP_ACTIVEBYTECODE cannot be supplied through the transaction', () => {
 /* ---- finding 3: signatures bind to the transaction ---- */
 
 test('a signature cannot be replayed after the transaction changes', () => {
-  const tx0 = VM.normalizeTx({});
+  const tx0 = VM.normalizeTx({ inputs: [{ value: 100000n, bytecode: OPC.compileAsm('OP_CHECKSIG'), outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }] });
   const un = '0x' + hex(T.signTx('owner', tx0)) + ' 0x' + hex(T.pub('owner'));
   pass('OP_CHECKSIG', un, tx0);
   /* Add a theft output: the digest covers outputs so the sig breaks. */
   const tx1 = VM.normalizeTx({
+    inputs: tx0.inputs,
     outputs: tx0.outputs.concat([{ value: 1n, bytecode: new Uint8Array(), token: null }])
   });
   fail('OP_CHECKSIG', un, tx1, /EVAL_FALSE/);
@@ -72,7 +73,7 @@ test('a signature cannot be replayed after the transaction changes', () => {
     inputs: [{ value: 100000n, bytecode: OPC.compileAsm('1'), outpointTxHash: new Uint8Array(32),
       outpointIndex: 0, sequence: 0xffffffff }]
   });
-  fail('OP_CHECKSIG', un, tx2, /EVAL_FALSE/);
+  fail('OP_CHECKSIG', un, tx2, /SCRIPT_BYTECODE_MISMATCH/);
 });
 
 test('a signature from one template does not replay on another', () => {
@@ -118,12 +119,13 @@ test('outputs may not exceed inputs', () => {
 });
 
 test('negative values are rejected', () => {
-  const tx = VM.normalizeTx({
+  const tx = {
     inputs: [{ value: 100000n, bytecode: new Uint8Array(), outpointTxHash: new Uint8Array(32),
       outpointIndex: 0, sequence: 0xffffffff }],
     outputs: [{ value: -5n, bytecode: new Uint8Array(), token: null }]
-  });
-  fail('1', '', tx, /VALUE_CONSERVATION/);
+  };
+  assert.throws(() => VM.normalizeTx(tx), /uint64 out of range/);
+  fail('1', '', tx, /TX_MODEL/);
 });
 
 /* ---- finding 6: timelock semantics ---- */

@@ -38,57 +38,206 @@
       /* introspection context */
       inputIndex: 0,
       activeBytecode: new Uint8Array(),
-      /* signing: sighash is derived from the transaction contents at the
-         end of normalizeTx unless the caller supplies an override. */
-      sighash: null,
-      locktimeEnforced: true
+      /* signing: informational default-type digest; verification always
+         recomputes the preimage selected by the signature hash byte. */
+      sighash: null
     };
   }
 
-  /* Deterministic transaction serialization committed to by every
-     OP_CHECKSIG digest. Modelled on BIP143-style binding: version,
-     locktime, the spent-input index, every input (value, prevout
-     bytecode, token, outpoint, sequence) and every output. */
-  function serializeTx(t) {
-    var out = [];
-    function u32(v) {
-      var n = Number(v) >>> 0;
-      for (var i = 0; i < 4; i++) { out.push(n & 255); n = Math.floor(n / 256); }
+  var DEFAULT_SIGHASH_TYPE = C.SIGHASH_ALL | C.SIGHASH_FORKID;
+
+  function u32leBytes(v) {
+    var n = Number(v) >>> 0;
+    return Uint8Array.of(n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255);
+  }
+  function normalizeOutpointIndex(value) {
+    var n = value === undefined || value === null ? 0 : Number(value);
+    if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) {
+      throw new Error('INVALID_TX_OUTPOINT_INDEX: outpoint index must be a uint32 wire value');
     }
-    function u64(v) {
-      var n = BigInt(v);
-      for (var i = 0; i < 8; i++) { out.push(Number(n & 255n)); n >>= 8n; }
+    return n;
+  }
+  function u64leBytes(v) {
+    var n = BigInt(v), out = new Uint8Array(8);
+    if (n < 0n || n > 0xffffffffffffffffn) throw new Error('uint64 out of range');
+    for (var i = 0; i < 8; i++) { out[i] = Number(n & 255n); n >>= 8n; }
+    return out;
+  }
+  function compactSizeBytes(v) {
+    var n = typeof v === 'bigint' ? v : BigInt(v);
+    if (n < 0n) throw new Error('CompactSize out of range');
+    if (n < 253n) return Uint8Array.of(Number(n));
+    if (n <= 0xffffn) {
+      var x = Number(n);
+      return Uint8Array.of(0xfd, x & 255, (x >>> 8) & 255);
     }
-    function blob(b) { u32(b.length); for (var i = 0; i < b.length; i++) out.push(b[i]); }
-    function tok(tk) {
-      if (!tk) { out.push(0); return; }
-      out.push(1); blob(tk.category);
-      blob(tk.commitment || new Uint8Array()); u64(tk.amount);
+    if (n <= 0xffffffffn) {
+      var y = Number(n);
+      return Uint8Array.of(0xfe, y & 255, (y >>> 8) & 255, (y >>> 16) & 255, (y >>> 24) & 255);
     }
-    u32(t.version); u32(t.locktime); u32(t.inputIndex);
-    u32(t.inputs.length);
-    t.inputs.forEach(function (i) {
-      u64(i.value); blob(i.bytecode); tok(i.token);
-      blob(i.outpointTxHash); u32(i.outpointIndex); u32(i.sequence);
-    });
-    u32(t.outputs.length);
-    t.outputs.forEach(function (o) { u64(o.value); blob(o.bytecode); tok(o.token); });
-    return Uint8Array.from(out);
+    if (n > 0xffffffffffffffffn) throw new Error('CompactSize out of range');
+    var z = u64leBytes(n), out = new Uint8Array(9);
+    out[0] = 0xff; out.set(z, 1);
+    return out;
   }
 
-  function computeSighash(t) {
+  function nftCapability(tok) {
+    if (!tok || tok.nft === null || tok.nft === undefined || tok.nft === false) return null;
+    if (tok.nft === 'minting' || (tok.nft && tok.nft.capability === 'minting')) return 'minting';
+    if (tok.nft === 'mutable' || (tok.nft && tok.nft.capability === 'mutable')) return 'mutable';
+    return 'none';
+  }
+  function tokenHasNft(tok) {
+    if (!tok) return false;
+    if (tok.nft !== null && tok.nft !== undefined && tok.nft !== false) return true;
+    return !!(tok.commitment && tok.commitment.length > 0);
+  }
+
+  /* CashTokens OutputData serialization, without the leading PREFIX_TOKEN
+     byte: category, bitfield, optional commitment and optional fungible
+     amount. Amounts use minimal consensus CompactSize encoding. */
+  function serializeTokenData(token) {
+    var tok = token || null;
+    if (!tok) return new Uint8Array();
+    var category = toBytes(tok.category || new Uint8Array());
+    if (category.length !== 32) throw new Error('token category must be 32 bytes');
+    var commitment = tok.commitment === null || tok.commitment === undefined
+      ? new Uint8Array() : toBytes(tok.commitment);
+    if (commitment.length > 40) throw new Error('token commitment exceeds 40 bytes');
+    var amount = tok.amount === undefined || tok.amount === null ? 0n : BigInt(tok.amount);
+    if (amount < 0n || amount > B64MAX) throw new Error('token amount out of range');
+    var cap = nftCapability(tok), hasNft = tokenHasNft(tok);
+    var bitfield = 0;
+    if (amount > 0n) bitfield |= 0x10;
+    if (hasNft) {
+      bitfield |= 0x20;
+      if (commitment.length > 0) bitfield |= 0x40;
+      if (cap === 'mutable') bitfield |= 1;
+      else if (cap === 'minting') bitfield |= 2;
+    }
+    if (!hasNft && amount === 0n) throw new Error('token prefix encodes no token');
+    var parts = [category, Uint8Array.of(bitfield)];
+    if ((bitfield & 0x40) !== 0) parts.push(compactSizeBytes(commitment.length), commitment);
+    if ((bitfield & 0x10) !== 0) parts.push(compactSizeBytes(amount));
+    return concat.apply(null, parts);
+  }
+  function serializeTokenPrefix(token) {
+    if (!token) return new Uint8Array();
+    return concat(Uint8Array.of(0xef), serializeTokenData(token));
+  }
+
+  /* Transaction output serialization in the post-CashTokens wire format:
+     satoshis, one CompactSize covering token prefix plus locking bytecode,
+     then the concatenated token prefix and locking bytecode. */
+  function serializeTxOut(output) {
+    var prefix = serializeTokenPrefix(output.token);
+    var wrapped = concat(prefix, toBytes(output.bytecode));
+    return concat(u64leBytes(output.value), compactSizeBytes(wrapped.length), wrapped);
+  }
+
+  function txWriter() {
+    var out = [];
+    function bytes(b) { for (var i = 0; i < b.length; i++) out.push(b[i]); }
+    return {
+      u32: function (v) { bytes(u32leBytes(v)); },
+      u64: function (v) { bytes(u64leBytes(v)); },
+      compactSize: function (v) { bytes(compactSizeBytes(v)); },
+      raw: bytes,
+      bytes: function () { return Uint8Array.from(out); }
+    };
+  }
+
+  /* Deterministic transaction-shaped serialization retained for audit
+     tooling. Input unlocking scripts are outside this UTXO-state model, so
+     this is not a network transaction encoder; consensus signing uses the
+     exact serializers below. */
+  function serializeTx(t) {
+    var w = txWriter();
+    w.u32(t.version);
+    w.compactSize(t.inputs.length);
+    t.inputs.forEach(function (i) {
+      w.raw(i.outpointTxHash); w.u32(i.outpointIndex);
+      w.compactSize(0); w.u32(i.sequence);
+    });
+    w.compactSize(t.outputs.length);
+    t.outputs.forEach(function (o) { w.raw(serializeTxOut(o)); });
+    w.u32(t.locktime);
+    return w.bytes();
+  }
+
+  function zero32() { return new Uint8Array(32); }
+  function hashBytes(parts) { return C.sha256d(concat.apply(null, parts)); }
+  function serializeOutpoint(input) {
+    return concat(toBytes(input.outpointTxHash), u32leBytes(input.outpointIndex));
+  }
+
+  /* BCH BIP143 ForkID signing preimage, including the post-CashTokens
+     token prefix commitment and optional SIGHASH_UTXOS hash. hashType is a
+     uint32 here so independently published consensus vectors can be run
+     byte for byte; OP_CHECKSIG separately enforces the one-byte valid type
+     rules for transaction signatures. */
+  function serializeSighashPreimage(t, hashType, scriptCode) {
+    var ht = Number(hashType === undefined ? DEFAULT_SIGHASH_TYPE : hashType);
+    if (!Number.isInteger(ht) || ht < 0 || ht > 0xffffffff) {
+      throw new Error('SIGHASH_TYPE: hash type outside uint32');
+    }
+    if ((ht & C.SIGHASH_FORKID) === 0) {
+      throw new Error('SIGHASH_TYPE: BCH signatures must use SIGHASH_FORKID');
+    }
+    var base = ht & 0x1f;
+    if (base < C.SIGHASH_ALL || base > C.SIGHASH_SINGLE) {
+      throw new Error('SIGHASH_TYPE: unsupported base type ' + base);
+    }
+    var anyone = (ht & C.SIGHASH_ANYONECANPAY) !== 0;
+    var utxos = (ht & C.SIGHASH_UTXOS) !== 0;
+    if (utxos && anyone) throw new Error('SIGHASH_TYPE: UTXOS and ANYONECANPAY may not be combined');
+
+    var input = t.inputs[t.inputIndex];
+    if (!input) throw new Error('SIGHASH_TYPE: input index out of range');
+    var covered = scriptCode === undefined || scriptCode === null ? input.bytecode : toBytes(scriptCode);
+    var prevouts = anyone ? zero32() : hashBytes(t.inputs.map(serializeOutpoint));
+    var sequences = (anyone || base === C.SIGHASH_SINGLE || base === C.SIGHASH_NONE)
+      ? zero32() : hashBytes(t.inputs.map(function (i) { return u32leBytes(i.sequence); }));
+    var outputsHash;
+    if (base === C.SIGHASH_ALL) {
+      outputsHash = hashBytes(t.outputs.map(serializeTxOut));
+    } else if (base === C.SIGHASH_SINGLE && t.inputIndex < t.outputs.length) {
+      outputsHash = hashBytes([serializeTxOut(t.outputs[t.inputIndex])]);
+    } else {
+      outputsHash = zero32();
+    }
+
+    var parts = [u32leBytes(t.version), prevouts];
+    if (utxos) {
+      parts.push(hashBytes(t.inputs.map(function (i) {
+        return serializeTxOut({ value: i.value, bytecode: i.bytecode, token: i.token });
+      })));
+    }
+    parts.push(sequences, serializeOutpoint(input), serializeTokenPrefix(input.token),
+      compactSizeBytes(covered.length), covered, u64leBytes(input.value), u32leBytes(input.sequence),
+      outputsHash, u32leBytes(t.locktime), u32leBytes(ht));
+    return concat.apply(null, parts);
+  }
+
+  function computeSighash(t, hashType, scriptCode) {
     var txx = t && t.inputs ? t : normalizeTx(t);
-    return C.sha256d(serializeTx(txx));
+    return C.sha256d(serializeSighashPreimage(txx, hashType, scriptCode));
   }
 
   function normalizeToken(tok) {
     if (!tok) return null;
-    return {
+    var commitment = tok.commitment === undefined || tok.commitment === null ? null : toBytes(tok.commitment);
+    var amount = tok.amount === undefined || tok.amount === null ? 0n : BigInt(tok.amount);
+    var normalized = {
       category: toBytes(tok.category),
-      commitment: tok.commitment === undefined || tok.commitment === null ? null : toBytes(tok.commitment),
-      amount: tok.amount === undefined || tok.amount === null ? 0n : BigInt(tok.amount),
-      nft: tok.nft || null
+      commitment: commitment,
+      amount: amount,
+      nft: tok.nft === undefined || tok.nft === null || tok.nft === false
+        ? (commitment && commitment.length > 0 ? 'none' : null)
+        : (tok.nft === 'minting' || tok.nft === 'mutable' || tok.nft === 'none' ? tok.nft : 'none')
     };
+    serializeTokenData(normalized);
+    return normalized;
   }
 
   function normalizeTx(tx) {
@@ -96,6 +245,9 @@
     if (!tx) return base;
     var out = Object.assign({}, base, tx);
     out.version = Number(out.version);
+    if (!Number.isInteger(out.version) || out.version < -0x80000000 || out.version > 0xffffffff) {
+      throw new Error('INVALID_TX_VERSION: transaction version outside the four byte wire representation');
+    }
     out.locktime = Number(out.locktime);
     out.inputIndex = Number(out.inputIndex);
     out.inputs = (tx.inputs || base.inputs).map(function (i) {
@@ -104,7 +256,7 @@
         bytecode: toBytes(i.bytecode || new Uint8Array()),
         token: normalizeToken(i.token),
         outpointTxHash: toBytes(i.outpointTxHash || new Uint8Array(32)),
-        outpointIndex: Number(i.outpointIndex || 0),
+        outpointIndex: normalizeOutpointIndex(i.outpointIndex),
         sequence: Number(i.sequence === undefined ? 0xffffffff : i.sequence)
       };
     });
@@ -120,13 +272,130 @@
     if (!Number.isInteger(out.inputIndex) || out.inputIndex < 0 || out.inputIndex >= out.inputs.length) {
       throw new Error('INVALID_TX: inputIndex ' + out.inputIndex + ' out of range for ' + out.inputs.length + ' inputs');
     }
-    /* An explicit sighash stays accepted so the lab can demonstrate a
-       signature made over the wrong digest. When absent, the digest is
-       bound to this exact transaction and cannot be replayed elsewhere. */
-    if (tx.sighash !== undefined) out.sighash = toBytes(tx.sighash);
-    else out.sighash = computeSighash(out);
+    /* The informational digest is always derived from the transaction.
+       OP_CHECKSIG recomputes the exact preimage requested by each
+       signature hash byte, so a caller cannot substitute a digest. */
+    out.sighash = computeSighash(out);
     out.activeBytecode = toBytes(tx.activeBytecode || new Uint8Array());
     return out;
+  }
+
+  function validateUniqueOutpoints(tx) {
+    var seen = Object.create(null);
+    for (var inputIndex = 0; inputIndex < tx.inputs.length; inputIndex++) {
+      var input = tx.inputs[inputIndex];
+      var key = bytesToHex(serializeOutpoint(input));
+      if (Object.prototype.hasOwnProperty.call(seen, key)) {
+        return 'TX_DUPLICATE_OUTPOINT: inputs spend the same outpoint more than once';
+      }
+      seen[key] = true;
+    }
+    return null;
+  }
+
+  function validateSatoshiConsensus(tx) {
+    /* Consensus-style transaction validity: outputs may not spend more
+       than the inputs provide, and no field may hold a negative value. */
+    var totalIn = 0n, totalOut = 0n, badValue = false;
+    tx.inputs.forEach(function (i) { totalIn += i.value; if (i.value < 0n) badValue = true; });
+    tx.outputs.forEach(function (o) { totalOut += o.value; if (o.value < 0n) badValue = true; });
+    if (badValue) return 'VALUE_CONSERVATION: negative input or output value';
+    if (totalOut > totalIn) {
+      return 'VALUE_CONSERVATION: outputs (' + totalOut +
+        ' sats) exceed inputs (' + totalIn + ' sats)';
+    }
+    return null;
+  }
+
+  function validateTransactionConsensus(tx) {
+    /* Exact wire outpoint duplicates are transaction-invalid before any
+       satoshi or token accounting may observe the double spend. */
+    var duplicateOutpointError = validateUniqueOutpoints(tx);
+    if (duplicateOutpointError) return duplicateOutpointError;
+    var conservationError = validateSatoshiConsensus(tx);
+    if (conservationError) return conservationError;
+    return validateTokenConsensus(tx);
+  }
+
+  function validateTokenConsensus(tx) {
+    var inputAmounts = Object.create(null), genesisAmounts = Object.create(null);
+    var inputImmutables = Object.create(null), inputMutables = Object.create(null);
+    var inputMinting = Object.create(null), potentialGenesis = Object.create(null);
+    function has(map, key) { return Object.prototype.hasOwnProperty.call(map, key); }
+    function idOf(bytes) { return bytesToHex(bytes); }
+    function commitmentOf(tok) { return tok.commitment ? bytesToHex(tok.commitment) : ''; }
+    function checkedAdd(a, b) {
+      var next = a + b;
+      return next > B64MAX ? null : next;
+    }
+
+    for (var inputIndex = 0; inputIndex < tx.inputs.length; inputIndex++) {
+      var input = tx.inputs[inputIndex];
+      if (input.outpointIndex === 0) potentialGenesis[idOf(input.outpointTxHash)] = true;
+      var inTok = input.token;
+      if (!inTok) continue;
+      var inId = idOf(inTok.category);
+      var inTotal = checkedAdd(has(inputAmounts, inId) ? inputAmounts[inId] : 0n, inTok.amount);
+      if (inTotal === null) return 'TOKEN_AMOUNT_OVERFLOW: input fungible amount exceeds the consensus range';
+      inputAmounts[inId] = inTotal;
+      if (!tokenHasNft(inTok)) continue;
+      var inCap = nftCapability(inTok) || 'none';
+      if (inCap === 'none') {
+        if (!has(inputImmutables, inId)) inputImmutables[inId] = Object.create(null);
+        var inCommitment = commitmentOf(inTok);
+        inputImmutables[inId][inCommitment] = (inputImmutables[inId][inCommitment] || 0) + 1;
+      } else if (inCap === 'mutable') {
+        inputMutables[inId] = (inputMutables[inId] || 0) + 1;
+      } else if (inCap === 'minting') {
+        inputMinting[inId] = true;
+      }
+    }
+
+    for (var outputIndex = 0; outputIndex < tx.outputs.length; outputIndex++) {
+      var outTok = tx.outputs[outputIndex].token;
+      if (!outTok) continue;
+      var outId = idOf(outTok.category);
+      var inputHasCategory = has(inputAmounts, outId);
+      var genesisPossible = has(potentialGenesis, outId);
+      var isGenesis = false;
+      if (inputHasCategory && genesisPossible) {
+        return 'TOKEN_DUPLICATE_GENESIS: token category is both spent and generated';
+      }
+      if (inputHasCategory) {
+        inputAmounts[outId] -= outTok.amount;
+        if (inputAmounts[outId] < 0n) {
+          return 'TOKEN_AMOUNT_CONSERVATION: output fungible amount exceeds inputs for category ' + outId;
+        }
+      } else if (genesisPossible) {
+        isGenesis = true;
+        var genesisTotal = checkedAdd(has(genesisAmounts, outId) ? genesisAmounts[outId] : 0n, outTok.amount);
+        if (genesisTotal === null) return 'TOKEN_AMOUNT_OVERFLOW: genesis fungible amount exceeds the consensus range';
+        genesisAmounts[outId] = genesisTotal;
+      } else {
+        return 'TOKEN_INVALID_CATEGORY: output token category ' + outId + ' has no input or genesis authority';
+      }
+
+      if (!tokenHasNft(outTok) || isGenesis) continue;
+      var outCap = nftCapability(outTok) || 'none';
+      var found = false;
+      if (outCap === 'none' && has(inputImmutables, outId)) {
+        var outCommitment = commitmentOf(outTok);
+        var immutableCount = inputImmutables[outId][outCommitment] || 0;
+        if (immutableCount > 0) {
+          inputImmutables[outId][outCommitment] = immutableCount - 1;
+          found = true;
+        }
+      }
+      if (!found && outCap !== 'minting' && (inputMutables[outId] || 0) > 0) {
+        inputMutables[outId] -= 1;
+        found = true;
+      }
+      if (!found && has(inputMinting, outId)) found = true;
+      if (!found) {
+        return 'TOKEN_NFT_EX_NIHILO: output NFT capability or commitment has no input authority for category ' + outId;
+      }
+    }
+    return null;
   }
 
   /* ---------------- helpers ---------------- */
@@ -155,6 +424,12 @@
   }
 
   function cloneBytes(arr) { return arr.map(function (b) { return toBytes(b); }); }
+  function bytesEqual(a, b) {
+    var aa = toBytes(a), bb = toBytes(b);
+    if (aa.length !== bb.length) return false;
+    for (var i = 0; i < aa.length; i++) if (aa[i] !== bb[i]) return false;
+    return true;
+  }
 
   /* ---------------- interpreter ---------------- */
 
@@ -167,17 +442,7 @@
     var maxSteps = opts.maxSteps === undefined || opts.maxSteps === null ? 4000 : Number(opts.maxSteps);
     if (!Number.isFinite(maxSteps) || maxSteps < 1) maxSteps = 4000;
 
-    /* Consensus-style transaction validity: outputs may not spend more
-       than the inputs provide, and no field may hold a negative value. */
-    var totalIn = 0n, totalOut = 0n, badValue = false;
-    tx.inputs.forEach(function (i) { totalIn += i.value; if (i.value < 0n) badValue = true; });
-    tx.outputs.forEach(function (o) { totalOut += o.value; if (o.value < 0n) badValue = true; });
-    var conservationError = null;
-    if (badValue) conservationError = 'VALUE_CONSERVATION: negative input or output value';
-    else if (totalOut > totalIn) {
-      conservationError = 'VALUE_CONSERVATION: outputs (' + totalOut +
-        ' sats) exceed inputs (' + totalIn + ' sats)';
-    }
+    var txConsensusError = validateTransactionConsensus(tx);
 
     var stack = [], altstack = [], execStack = [];
     var pc = 0, opCount = 0, stepIndex = 0, sigops = 0, lastCodeSeparator = 0;
@@ -267,14 +532,20 @@
     /* Decode both scripts up front. A malformed push or an oversized script
        is reported as a structured failure rather than an exception, matching
        every other consensus-style rejection this VM produces. */
-    var program = null, programError = conservationError
-      ? ScriptError(conservationError, 'TX', 0) : null;
+    var program = null, programError = txConsensusError
+      ? ScriptError(txConsensusError, 'TX', 0) : null;
     try {
       if (locking.length > OPC.MAX_SCRIPT_SIZE)
         throw ScriptError('SCRIPT_SIZE: locking script ' + locking.length + ' bytes exceeds ' + OPC.MAX_SCRIPT_SIZE, 'OP_SIZE', 0);
       if (unlocking.length > OPC.MAX_SCRIPT_SIZE)
         throw ScriptError('SCRIPT_SIZE: unlocking script ' + unlocking.length + ' bytes exceeds ' + OPC.MAX_SCRIPT_SIZE, 'OP_SIZE', 0);
-      program = decodeProgram(unlocking, 'unlocking').concat(decodeProgram(locking, 'locking'));
+      var unlockingProgram = decodeProgram(unlocking, 'unlocking');
+      unlockingProgram.forEach(function (ins) {
+        if (ins.rawOp > N.OP_16) {
+          throw ScriptError('PUSH_ONLY: unlocking script contains non-push opcode ' + ins.opcode, ins.opcode, 0);
+        }
+      });
+      program = unlockingProgram.concat(decodeProgram(locking, 'locking'));
     } catch (e) {
       programError = e.scriptError ? e : ScriptError(e.message, 'OP_DECODE', 0);
     }
@@ -308,6 +579,13 @@
         if (!tok || tok[field] === null || tok[field] === undefined) return null;
         return tok[field];
       }
+      function tokCategory(tok) {
+        var categoryBytes = tokBytes(tok, 'category') || new Uint8Array();
+        var cap = nftCapability(tok);
+        if (cap === 'mutable') return concat(categoryBytes, Uint8Array.of(1));
+        if (cap === 'minting') return concat(categoryBytes, Uint8Array.of(2));
+        return categoryBytes;
+      }
       switch (name) {
         case 'OP_INPUTINDEX': pushNum(BigInt(ii), name); break;
         case 'OP_ACTIVEBYTECODE':
@@ -329,10 +607,10 @@
         case 'OP_INPUTSEQUENCENUMBER': pushNum(BigInt(inpAt(idx).sequence), name); break;
         case 'OP_OUTPUTVALUE': pushNum(outAt(idx).value, name); break;
         case 'OP_OUTPUTBYTECODE': pushBytesSafe(outAt(idx).bytecode, name); break;
-        case 'OP_UTXOTOKENCATEGORY': pushBytesSafe(tokBytes(inpAt(idx).token, 'category') || new Uint8Array(), name); break;
+        case 'OP_UTXOTOKENCATEGORY': pushBytesSafe(tokCategory(inpAt(idx).token), name); break;
         case 'OP_UTXOTOKENCOMMITMENT': pushBytesSafe(tokBytes(inpAt(idx).token, 'commitment') || new Uint8Array(), name); break;
         case 'OP_UTXOTOKENAMOUNT': pushNum(tokBytes(inpAt(idx).token, 'amount') === null ? 0n : inpAt(idx).token.amount, name); break;
-        case 'OP_OUTPUTTOKENCATEGORY': pushBytesSafe(tokBytes(outAt(idx).token, 'category') || new Uint8Array(), name); break;
+        case 'OP_OUTPUTTOKENCATEGORY': pushBytesSafe(tokCategory(outAt(idx).token), name); break;
         case 'OP_OUTPUTTOKENCOMMITMENT': pushBytesSafe(tokBytes(outAt(idx).token, 'commitment') || new Uint8Array(), name); break;
         case 'OP_OUTPUTTOKENAMOUNT': pushNum(tokBytes(outAt(idx).token, 'amount') === null ? 0n : outAt(idx).token.amount, name); break;
         default:
@@ -345,10 +623,45 @@
       var pk = stack.pop(), sig = stack.pop();
       sigops += 1;
       var ok = false;
+      var parsed = null;
+      if (sig.length > 0) {
+        /* A transaction signature's final byte is its complete BCH hash
+           type. Validate it before DER scalar validation so a bad scalar
+           cannot mask a missing ForkID bit as a false stack result. */
+        var sigHashType = sig[sig.length - 1];
+        if (!C.isValidSighashType(sigHashType)) {
+          throw ScriptError('SIGHASH_TYPE: unsupported signature hash type', name, stepIndex);
+        }
+        if ((sigHashType & C.SIGHASH_FORKID) === 0) {
+          throw ScriptError('SIGHASH_TYPE: BCH signatures must use SIGHASH_FORKID', name, stepIndex);
+        }
+      }
       try {
-        ok = secp.verifyEcdsa(tx.sighash, sig, pk);
-      } catch (e) {
-        ok = false;
+        parsed = secp.parseDer(sig, true);
+      } catch (parseError) {
+        if (parseError && /hash type/i.test(parseError.message || '')) {
+          throw ScriptError('SIGHASH_TYPE: unsupported signature hash type', name, stepIndex);
+        }
+      }
+      if (parsed && parsed.hashtype !== null) {
+        /* The trailing hash-type byte selects the transaction preimage.
+           It is not part of the DER integer pair verified by ECDSA. */
+        if ((parsed.hashtype & C.SIGHASH_FORKID) === 0) {
+          throw ScriptError('SIGHASH_TYPE: BCH signatures must use SIGHASH_FORKID', name, stepIndex);
+        }
+        var spentInput = tx.inputs[tx.inputIndex];
+        if (!spentInput) {
+          throw ScriptError('INVALID_INTROSPECTION: input index ' + tx.inputIndex + ' out of range', name, stepIndex);
+        }
+        if (!bytesEqual(spentInput.bytecode, locking)) {
+          throw ScriptError('SCRIPT_BYTECODE_MISMATCH: spent input bytecode does not match the executing script', name, stepIndex);
+        }
+        try {
+          var digest = computeSighash(tx, parsed.hashtype, locking.slice(lastCodeSeparator));
+          ok = secp.verifyEcdsa(digest, sig.slice(0, sig.length - 1), pk);
+        } catch (verifyError) {
+          ok = false;
+        }
       }
       if (verify) {
         if (!ok) throw ScriptError('CHECKSIGVERIFY_FAILED: invalid signature', name, stepIndex);
@@ -424,17 +737,19 @@
         case 0x5d: case 0x5e: case 0x5f: case 0x60:
           pushNum(BigInt(code - 0x50), name); break;
         case N.OP_NOP: case N.OP_NOP1: break;
-        case N.OP_CODESEPARATOR: lastCodeSeparator = pcIndex; break;
+        case N.OP_CODESEPARATOR:
+          if (ins.source === 'locking') lastCodeSeparator = ins.pc + 1;
+          break;
         case N.OP_CHECKLOCKTIMEVERIFY: {
           need(1, name);
-          var required = OPC.decodeScriptNum(stack[stack.length - 1], true);
+          var required = OPC.decodeScriptNum(stack[stack.length - 1], true, 5);
           /* BCH CLTV semantics: a negative operand fails the script; a
              positive threshold requires the transaction locktime to reach
              it, and locktime 0 (unset) never satisfies a positive
              threshold. The stack top is left in place, matching
              consensus behaviour. */
           if (required < 0n) throw ScriptError('NEGATIVE_LOCKTIME: operand below zero', name, stepIndex);
-          if (tx.locktimeEnforced && required > 0n && BigInt(tx.locktime) < required) {
+          if (required > 0n && BigInt(tx.locktime) < required) {
             throw ScriptError('UNSATISFIED_LOCKTIME: tx locktime ' + tx.locktime +
               ' is below required ' + required, name, stepIndex);
           }
@@ -442,21 +757,37 @@
         }
         case N.OP_CHECKSEQUENCEVERIFY: {
           need(1, name);
-          var requiredSeq = OPC.decodeScriptNum(stack[stack.length - 1], true);
-          /* Simplified BCH CSV model: a positive threshold requires the
-             spending input's sequence to be at least that value; a final
-             sequence of 0xffffffff disables the check. The stack top is
-             left in place, matching consensus behaviour. */
+          var requiredSeq = OPC.decodeScriptNum(stack[stack.length - 1], true, 5);
+          /* BIP112 CSV semantics. A disable bit on the operand makes the
+             check a no-op. Otherwise a version below 2, a disable bit on
+             the input sequence (including final sequence 0xffffffff), a
+             time or height type mismatch, or a masked input sequence below
+             the operand all fail the script. The operand stays on stack. */
           if (requiredSeq < 0n) throw ScriptError('NEGATIVE_SEQUENCE: operand below zero', name, stepIndex);
-          if (tx.locktimeEnforced && requiredSeq > 0n) {
-            var spentInput = tx.inputs[tx.inputIndex];
-            if (!spentInput) {
-              throw ScriptError('INVALID_INTROSPECTION: input index ' + tx.inputIndex + ' out of range', name, stepIndex);
-            }
-            var seq = BigInt(spentInput.sequence);
-            if (seq !== 0xffffffffn && seq < requiredSeq) {
-              throw ScriptError('UNSATISFIED_SEQUENCE: input sequence ' + seq +
-                ' is below required ' + requiredSeq, name, stepIndex);
+          {
+            var SEQUENCE_DISABLE = 1n << 31n;
+            var SEQUENCE_TYPE = 1n << 22n;
+            var SEQUENCE_MASK = 0xffffn;
+            if ((requiredSeq & SEQUENCE_DISABLE) === 0n) {
+              var txVersionWire = tx.version >>> 0;
+              if (txVersionWire < 2) {
+                throw ScriptError('UNSATISFIED_SEQUENCE: transaction version ' + txVersionWire + ' does not enforce CSV', name, stepIndex);
+              }
+              var spentInput = tx.inputs[tx.inputIndex];
+              if (!spentInput) {
+                throw ScriptError('INVALID_INTROSPECTION: input index ' + tx.inputIndex + ' out of range', name, stepIndex);
+              }
+              var seq = BigInt(spentInput.sequence >>> 0);
+              if ((seq & SEQUENCE_DISABLE) !== 0n) {
+                throw ScriptError('UNSATISFIED_SEQUENCE: input sequence disable bit is set', name, stepIndex);
+              }
+              if ((seq & SEQUENCE_TYPE) !== (requiredSeq & SEQUENCE_TYPE)) {
+                throw ScriptError('UNSATISFIED_SEQUENCE: input sequence type does not match operand', name, stepIndex);
+              }
+              if ((seq & SEQUENCE_MASK) < (requiredSeq & SEQUENCE_MASK)) {
+                throw ScriptError('UNSATISFIED_SEQUENCE: input sequence ' + seq +
+                  ' is below required ' + requiredSeq, name, stepIndex);
+              }
             }
           }
           break;
@@ -671,6 +1002,9 @@
       if (!failed) {
         if (execStack.length) throw ScriptError('UNBALANCED_CONDITIONAL: missing OP_ENDIF', 'OP_ENDIF', stepIndex);
         if (stack.length === 0) throw ScriptError('EMPTY_STACK: script left no result', 'VERIFY', stepIndex);
+        if (stack.length !== 1) {
+          throw ScriptError('CLEANSTACK: script left ' + stack.length + ' stack items instead of exactly one', 'VERIFY', stepIndex);
+        }
         if (!isTruthy(stack[stack.length - 1])) {
           throw ScriptError('EVAL_FALSE: final stack top is false', 'VERIFY', stepIndex);
         }
@@ -772,6 +1106,11 @@
     defaultTx: defaultTx,
     normalizeTx: normalizeTx,
     serializeTx: serializeTx,
+    serializeTokenData: serializeTokenData,
+    serializeTokenPrefix: serializeTokenPrefix,
+    serializeTxOut: serializeTxOut,
+    compactSizeBytes: compactSizeBytes,
+    serializeSighashPreimage: serializeSighashPreimage,
     computeSighash: computeSighash,
     execute: execute,
     verify: verify,

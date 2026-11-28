@@ -23,27 +23,29 @@ A local workbench for writing and attacking Bitcoin Cash covenant scripts. It sh
 Each template lists its attack surface as fixtures with expected outcomes, so a regression in the interpreter or the covenant shows up as an unexpected result:
 
 - **vault**: rate limited withdrawals must keep the covenant bytecode and a floor on output value, wait for locktime, and carry the owner key hash. A clawback key bypasses the wait.
-- **amm**: a constant product pool requires `x * y >= K`, keeps the covenant bytecode and pool balance, and requires the liquidity provider key hash.
+- **amm**: a constant product pool reads real input and output reserves from token amount, value and mutable NFT commitment state, requires the output product not to fall below the input product, keeps the covenant bytecode and pool NFT capability, and requires the liquidity provider key hash.
 - **crowdfund**: pledges must aggregate to the target in a continuing covenant with the campaign key; refunds open after the expiry locktime under the contributor key.
-- **baton**: a CashToken covenant keeps the category and NFT commitment, can mint but never burn the fungible amount, keeps the covenant bytecode, and requires the minter key hash.
+- **baton**: a CashToken covenant keeps the category and NFT commitment, can consolidate but never burn the fungible amount held by the baton, keeps the covenant bytecode, and requires the minter key hash.
 - **oracle**: an escrow settles only on a `OP_CHECKDATASIGVERIFY` attestation from the pinned oracle key; the covenant parses the attested price out of the signed message with `OP_SPLIT` and `OP_BIN2NUM` and routes to the seller or buyer refund key.
 
 ## Interpreter scope
 
-Consensus style bounds: 10,000 byte scripts, 520 byte pushed elements, 1,000 combined stack and altstack items, 201 non push operations, 8 byte script numbers, balanced conditionals, rejected negative shifts and truncated pushes, and a configurable step limit (default 4,000). Scripts in non executed branches are still scanned for conditional balance but never touch the stack.
+Consensus style bounds: 10,000 byte scripts, 520 byte pushed elements, 1,000 combined stack and altstack items, 201 non push operations, 8 byte script numbers, balanced conditionals, push-only unlocking scripts, exactly one truthy final stack item, BIP112 sequence checks, BCH BIP143 ForkID signature preimages with CashTokens serialization, CashTokens fungible and NFT capability conservation, capability-aware token category introspection, rejected negative shifts and truncated pushes, and a configurable step limit (default 4,000). Scripts in non executed branches are still scanned for conditional balance but never touch the stack.
+
+Shift opcode scope: the legacy names OP_LSHIFT and OP_RSHIFT at 0x98/0x99 are an educational arithmetic model retained by this lab, not the CashTokens era consensus behavior at those bytes. Current BCH arithmetic shifts are OP_LSHIFTNUM and OP_RSHIFTNUM at 0x8d/0x8e, while post-upgrade binary shifts use 0x98/0x99.
 
 ## Run and verify
 
-Node 18 or newer, without installing packages.
+Node 18.1.0 or newer, without installing packages.
 
 ```bash
 npm test
 python3 -m http.server 8000
 ```
 
-The suite is 402 tests, all passing: crypto and BIP-341 vectors, opcode and consensus bounds, template fixtures, Taproot trees and control blocks, BIP-141 weight math, audit determinism, debugger helpers, bookmarking, UI and hygiene checks.
+The suite is 445 tests, all passing: crypto and BIP-341 vectors, opcode and consensus bounds, template fixtures, Taproot trees and control blocks, BIP-141 weight math, audit determinism, debugger helpers, bookmarking, UI and hygiene checks.
 
-Open the server URL. The page is all classic scripts and also runs from `file://`. All evaluation stays local; fonts are self hosted with their license in `fonts/OFL.txt`. A headless Chromium audit at 1440x900 and 390x844 exercised every panel with zero console errors, zero page errors, zero external requests and zero horizontal overflow.
+Open the server URL. The page is all classic scripts and also runs from `file://`. All evaluation stays local; fonts are self hosted with their license in `fonts/OFL.txt`.
 
 ## Files
 

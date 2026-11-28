@@ -53,29 +53,28 @@
   def(0xaf, 'OP_CHECKMULTISIGVERIFY');
   def(0xb0, 'OP_NOP1'); def(0xb1, 'OP_CHECKLOCKTIMEVERIFY'); def(0xb2, 'OP_CHECKSEQUENCEVERIFY');
 
-  /* May 2018 / Nov 2018 re-enabled bitwise and numeric opcodes */
-  def(0xbb, 'OP_AND'); def(0xbc, 'OP_OR'); def(0xbd, 'OP_XOR');
-  def(0xbe, 'OP_BIN2NUM'); def(0xbf, 'OP_NUM2BIN');
-  def(0xc0, 'OP_CAT'); def(0xc1, 'OP_SPLIT');
-  def(0xc2, 'OP_REVERSEBYTES');
+  /* May 2018 / Nov 2018 re-enabled splice, bitwise and numeric opcodes */
+  def(0x7e, 'OP_CAT'); def(0x7f, 'OP_SPLIT');
+  def(0x80, 'OP_NUM2BIN'); def(0x81, 'OP_BIN2NUM');
+  def(0x84, 'OP_AND'); def(0x85, 'OP_OR'); def(0x86, 'OP_XOR');
+
+  /* data signatures and byte reversal */
+  def(0xba, 'OP_CHECKDATASIG'); def(0xbb, 'OP_CHECKDATASIGVERIFY');
+  def(0xbc, 'OP_REVERSEBYTES');
 
   /* native introspection (CashVM / CHIP-2021-02 "Native Introspection") */
-  def(0xc3, 'OP_INPUTINDEX');       def(0xc4, 'OP_ACTIVEBYTECODE');
-  def(0xc5, 'OP_TXVERSION');        def(0xc6, 'OP_TXINPUTCOUNT');
-  def(0xc7, 'OP_TXOUTPUTCOUNT');    def(0xc8, 'OP_TXLOCKTIME');
-  def(0xc9, 'OP_UTXOVALUE');        def(0xca, 'OP_UTXOBYTECODE');
-  def(0xcb, 'OP_OUTPOINTTXHASH');   def(0xcc, 'OP_OUTPOINTINDEX');
-  def(0xcd, 'OP_INPUTBYTECODE');    def(0xce, 'OP_INPUTSEQUENCENUMBER');
-  def(0xcf, 'OP_OUTPUTVALUE');      def(0xd0, 'OP_OUTPUTBYTECODE');
+  def(0xc0, 'OP_INPUTINDEX');       def(0xc1, 'OP_ACTIVEBYTECODE');
+  def(0xc2, 'OP_TXVERSION');        def(0xc3, 'OP_TXINPUTCOUNT');
+  def(0xc4, 'OP_TXOUTPUTCOUNT');    def(0xc5, 'OP_TXLOCKTIME');
+  def(0xc6, 'OP_UTXOVALUE');        def(0xc7, 'OP_UTXOBYTECODE');
+  def(0xc8, 'OP_OUTPOINTTXHASH');   def(0xc9, 'OP_OUTPOINTINDEX');
+  def(0xca, 'OP_INPUTBYTECODE');    def(0xcb, 'OP_INPUTSEQUENCENUMBER');
+  def(0xcc, 'OP_OUTPUTVALUE');      def(0xcd, 'OP_OUTPUTBYTECODE');
 
   /* CashTokens introspection (CHIP-2022-02) */
-  def(0xd1, 'OP_UTXOTOKENCATEGORY');       def(0xd2, 'OP_UTXOTOKENCOMMITMENT');
-  def(0xd3, 'OP_UTXOTOKENAMOUNT');         def(0xd4, 'OP_OUTPUTTOKENCATEGORY');
-  def(0xd5, 'OP_OUTPUTTOKENCOMMITMENT');   def(0xd6, 'OP_OUTPUTTOKENAMOUNT');
-
-  /* OP_CHECKDATASIG is 0xba in BCH (OP_CHECKDATASIG / OP_CHECKDATASIGVERIFY) */
-  def(0xba, 'OP_CHECKDATASIG'); def(0xb3, 'OP_CHECKDATASIGVERIFY');
-  def(0xb4, 'OP_REVERSEBYTES_LEGACY'); /* unused alias, kept out of scripts */
+  def(0xce, 'OP_UTXOTOKENCATEGORY');       def(0xcf, 'OP_UTXOTOKENCOMMITMENT');
+  def(0xd0, 'OP_UTXOTOKENAMOUNT');         def(0xd1, 'OP_OUTPUTTOKENCATEGORY');
+  def(0xd2, 'OP_OUTPUTTOKENCOMMITMENT');   def(0xd3, 'OP_OUTPUTTOKENAMOUNT');
 
   /* pseudo-opcodes used by the ASM compiler, never serialized */
   NAME_TO_CODE['OP_FALSE'] = 0x00;

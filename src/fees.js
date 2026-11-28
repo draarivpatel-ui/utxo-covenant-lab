@@ -71,7 +71,9 @@
     try {
       var parsed = OPC.parseBytecode(b);
       return parsed.map(function (ins) {
-        return ins.name === 'PUSH' ? ins.data : b.slice(ins.pos, ins.pos + 1);
+        if (ins.name === 'PUSH') return ins.data;
+        if (ins.op === 0x00) return new Uint8Array();
+        return b.slice(ins.pos, ins.pos + 1);
       });
     } catch (e) {
       return [b];
@@ -177,8 +179,8 @@
     /* SegWit P2WSH: empty scriptSig at base weight; the unlocking items
        plus the locking script become the witness stack at 1x weight. */
     var wshWitnessItems = items.length + 1; /* + witness script */
-    var segwitWitness = inputs * (varintSize(wshWitnessItems) + witnessStack +
-      varintSize(locking.length) + locking.length) + SEGWIT_MARKER_FLAG;
+    var wshWitnessStack = witnessStackBytes(items.concat([locking]));
+    var segwitWitness = inputs * wshWitnessStack + SEGWIT_MARKER_FLAG;
     var segwit = {
       id: 'segwit-p2wsh',
       name: 'SegWit v0 P2WSH',
@@ -196,9 +198,8 @@
        script + a control block of 33 + 32*mastDepth bytes. */
     var controlBlockBytes = 33 + 32 * mastDepth;
     var trItems = items.length + 2; /* + leaf script + control block */
-    var trWitness = inputs * (varintSize(trItems) + witnessStack +
-      varintSize(locking.length) + locking.length +
-      varintSize(controlBlockBytes) + controlBlockBytes) + SEGWIT_MARKER_FLAG;
+    var trWitnessStack = witnessStackBytes(items.concat([locking, new Uint8Array(controlBlockBytes)]));
+    var trWitness = inputs * trWitnessStack + SEGWIT_MARKER_FLAG;
     var trScript = {
       id: 'taproot-scriptpath',
       name: 'Taproot P2TR script path',

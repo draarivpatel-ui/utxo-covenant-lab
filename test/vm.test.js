@@ -86,7 +86,7 @@ test('OP_IFDUP duplicates only a truthy top', () => {
 });
 
 test('OP_SIZE pushes the byte length of the top item', () => {
-  assert.deepEqual(run('OP_SIZE 3 OP_NUMEQUAL', '0xaabbcc').success, true);
+  assert.deepEqual(run('OP_SIZE OP_SWAP OP_DROP 3 OP_NUMEQUAL', '0xaabbcc').success, true);
 });
 
 test('altstack round-trips and FROMALTSTACK underflows cleanly', () => {
@@ -257,9 +257,9 @@ test('OP_IF OP_ELSE OP_ENDIF pick branches', () => {
 });
 
 test('nested conditionals evaluate correctly', () => {
-  pass('OP_IF OP_IF 9 OP_ELSE 8 OP_ENDIF OP_ELSE 7 OP_ENDIF 9 OP_NUMEQUAL', '0x01 1 1');
-  pass('OP_IF OP_IF 9 OP_ELSE 8 OP_ENDIF OP_ELSE 7 OP_ENDIF 8 OP_NUMEQUAL', '0x01 0 1');
-  pass('OP_IF OP_IF 9 OP_ELSE 8 OP_ENDIF OP_ELSE 7 OP_ENDIF 7 OP_NUMEQUAL', '0 0');
+  pass('OP_IF OP_IF 9 OP_ELSE 8 OP_ENDIF OP_ELSE 7 OP_ENDIF 9 OP_NUMEQUAL', '1 1');
+  pass('OP_IF OP_IF 9 OP_ELSE 8 OP_ENDIF OP_ELSE 7 OP_ENDIF 8 OP_NUMEQUAL', '0 1');
+  pass('OP_IF OP_IF 9 OP_ELSE 8 OP_ENDIF OP_ELSE 7 OP_ENDIF 7 OP_NUMEQUAL', '0');
 });
 
 test('regression: pushes inside dead branches never reach the stack', () => {
@@ -379,8 +379,8 @@ test('CSV fails below the required sequence', () => {
   fail('100 OP_CHECKSEQUENCEVERIFY OP_DROP 1', '', txWithLock(0, 99), /UNSATISFIED_SEQUENCE/);
 });
 
-test('CSV is disabled by a final sequence', () => {
-  pass('100 OP_CHECKSEQUENCEVERIFY OP_DROP 1', '', txWithLock(0, 0xffffffff));
+test('CSV rejects a final sequence when the operand lacks the disable bit', () => {
+  fail('100 OP_CHECKSEQUENCEVERIFY OP_DROP 1', '', txWithLock(0, 0xffffffff), /UNSATISFIED_SEQUENCE|SEQUENCE_DISABLE/);
 });
 
 test('CSV keeps the operand on the stack', () => {
@@ -391,32 +391,38 @@ test('CSV keeps the operand on the stack', () => {
 /* -------- signatures -------- */
 
 test('OP_CHECKSIG verifies a signature over the transaction-bound sighash', () => {
-  const tx = VM.normalizeTx({});
+  const tx = VM.normalizeTx({ inputs: [{ value: 100000n, bytecode: OPC.compileAsm('OP_CHECKSIG'), outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }] });
   const un = '0x' + hex(T.signTx('owner', tx)) + ' 0x' + hex(T.pub('owner'));
   pass('OP_CHECKSIG', un, tx);
 });
 
 test('OP_CHECKSIG fails a signature from another key', () => {
-  const tx = VM.normalizeTx({});
+  const tx = VM.normalizeTx({ inputs: [{ value: 100000n, bytecode: OPC.compileAsm('OP_CHECKSIG'), outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }] });
   const un = '0x' + hex(T.signTx('attacker', tx)) + ' 0x' + hex(T.pub('owner'));
   fail('OP_CHECKSIG', un, tx, /EVAL_FALSE/);
-  fail('OP_CHECKSIGVERIFY', un, tx, /CHECKSIGVERIFY_FAILED/);
+  const verifyTx = VM.normalizeTx({ inputs: [{ value: 100000n, bytecode: OPC.compileAsm('OP_CHECKSIGVERIFY'), outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }] });
+  const verifyUnlock = '0x' + hex(T.signTx('attacker', verifyTx)) + ' 0x' + hex(T.pub('owner'));
+  fail('OP_CHECKSIGVERIFY', verifyUnlock, verifyTx, /CHECKSIGVERIFY_FAILED/);
 });
 
 test('the sighash commits to the transaction: edits break the signature', () => {
-  const txA = VM.normalizeTx({});
+  const txA = VM.normalizeTx({ inputs: [{ value: 100000n, bytecode: OPC.compileAsm('OP_CHECKSIG'), outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }] });
   const un = '0x' + hex(T.signTx('owner', txA)) + ' 0x' + hex(T.pub('owner'));
   pass('OP_CHECKSIG', un, txA);
   /* Same unlocking, one extra output: the digest differs, replay fails. */
   const txB = VM.normalizeTx({
+    inputs: txA.inputs,
     outputs: [{ value: 99000n, bytecode: new Uint8Array(), token: null },
       { value: 999n, bytecode: OPC.compileAsm('1'), token: null }]
   });
   fail('OP_CHECKSIG', un, txB, /EVAL_FALSE/);
-  /* A caller-supplied sighash override is still honoured for demos. */
-  const txC = VM.normalizeTx({ sighash: T.SIGHASH });
-  const unC = '0x' + hex(T.sign('owner')) + ' 0x' + hex(T.pub('owner'));
-  pass('OP_CHECKSIG', unC, txC);
+  /* A caller-supplied sighash field cannot replace the real preimage. */
+  const txC = VM.normalizeTx({ sighash: T.SIGHASH,
+    inputs: [{ value: 100000n, bytecode: OPC.compileAsm('OP_CHECKSIG'), outpointTxHash: new Uint8Array(32),
+      outpointIndex: 0, sequence: 0xffffffff }] });
+  const foreignSig = C.concat(T.sign('owner'), Uint8Array.of(0x41));
+  const unC = '0x' + hex(foreignSig) + ' 0x' + hex(T.pub('owner'));
+  fail('OP_CHECKSIG', unC, txC, /EVAL_FALSE/);
 });
 
 test('OP_CHECKDATASIG hashes the pushed message and rejects forgeries', () => {
@@ -447,25 +453,25 @@ test('input introspection reads value, bytecode, outpoint and sequence', () => {
   const tx = txWithLock(0, 42);
   pass('0 OP_UTXOVALUE 100000 OP_NUMEQUAL', '', tx);
   pass('0 OP_INPUTSEQUENCENUMBER 42 OP_NUMEQUAL', '', tx);
-  pass('0 OP_INPUTBYTECODE OP_SIZE 0 OP_NUMEQUAL', '', tx);
+  pass('0 OP_INPUTBYTECODE OP_SIZE OP_SWAP OP_DROP 0 OP_NUMEQUAL', '', tx);
   pass('0 OP_OUTPOINTINDEX 0 OP_NUMEQUAL', '', tx);
-  pass('0 OP_OUTPOINTTXHASH OP_SIZE 32 OP_NUMEQUAL', '', tx);
-  pass('0 OP_UTXOBYTECODE OP_SIZE 0 OP_NUMEQUAL', '', tx);
+  pass('0 OP_OUTPOINTTXHASH OP_SIZE OP_SWAP OP_DROP 32 OP_NUMEQUAL', '', tx);
+  pass('0 OP_UTXOBYTECODE OP_SIZE OP_SWAP OP_DROP 0 OP_NUMEQUAL', '', tx);
 });
 
 test('output introspection reads value and bytecode', () => {
   const tx = txWithLock(0);
   pass('0 OP_OUTPUTVALUE 99000 OP_NUMEQUAL', '', tx);
-  pass('0 OP_OUTPUTBYTECODE OP_SIZE 0 OP_NUMEQUAL', '', tx);
+  pass('0 OP_OUTPUTBYTECODE OP_SIZE OP_SWAP OP_DROP 0 OP_NUMEQUAL', '', tx);
 });
 
 test('OP_ACTIVEBYTECODE pushes the executing locking script', () => {
-  /* The program `OP_ACTIVEBYTECODE OP_SIZE OP_4 OP_NUMEQUAL` is 4 bytes,
-     so the pushed bytecode must measure 4: the check is self-consistent. */
-  pass('OP_ACTIVEBYTECODE OP_SIZE OP_4 OP_NUMEQUAL');
+  /* The cleanup-aware program is 6 bytes, so the pushed bytecode must
+     measure 6 after the original bytecode copy is dropped. */
+  pass('OP_ACTIVEBYTECODE OP_SIZE OP_SWAP OP_DROP OP_6 OP_NUMEQUAL');
   /* A caller-supplied tx.activeBytecode field can no longer spoof it. */
   const tx = VM.normalizeTx({ activeBytecode: OPC.compileAsm('1') });
-  const r = run('OP_ACTIVEBYTECODE OP_SIZE OP_4 OP_NUMEQUAL', '', tx);
+  const r = run('OP_ACTIVEBYTECODE OP_SIZE OP_SWAP OP_DROP OP_6 OP_NUMEQUAL', '', tx);
   assert.equal(r.success, true);
 });
 
@@ -493,8 +499,8 @@ test('introspection indexes outside the transaction fail cleanly', () => {
 test('token introspection on a plain UTXO yields empty fields', () => {
   const tx = txWithLock(0);
   pass('0 OP_UTXOTOKENAMOUNT 0 OP_NUMEQUAL', '', tx);
-  pass('0 OP_UTXOTOKENCATEGORY OP_SIZE 0 OP_NUMEQUAL', '', tx);
-  pass('0 OP_OUTPUTTOKENCOMMITMENT OP_SIZE 0 OP_NUMEQUAL', '', tx);
+  pass('0 OP_UTXOTOKENCATEGORY OP_SIZE OP_SWAP OP_DROP 0 OP_NUMEQUAL', '', tx);
+  pass('0 OP_OUTPUTTOKENCOMMITMENT OP_SIZE OP_SWAP OP_DROP 0 OP_NUMEQUAL', '', tx);
   pass('0 OP_OUTPUTTOKENAMOUNT 0 OP_NUMEQUAL', '', tx);
 });
 
@@ -520,8 +526,8 @@ test('verify() returns a bare boolean', () => {
 });
 
 test('compileAndRun accepts hex, asm and reports compile failures', () => {
-  assert.equal(VM.compileAndRun({ lockingScript: '51', unlockingScript: '51' }).success, true);
-  assert.equal(VM.compileAndRun({ lockingScript: 'OP_1', unlockingScript: 'OP_1' }).success, true);
+  assert.equal(VM.compileAndRun({ lockingScript: '51', unlockingScript: '' }).success, true);
+  assert.equal(VM.compileAndRun({ lockingScript: 'OP_1', unlockingScript: '' }).success, true);
   const bad = VM.compileAndRun({ lockingScript: 'OP_WHATEVER', unlockingScript: '1' });
   assert.equal(bad.success, false);
   assert.match(bad.error, /COMPILE/);
@@ -550,11 +556,11 @@ test('isTruthy rejects empty and negative-zero encodings', () => {
 });
 
 test('execute exposes limits and stats in the result', () => {
-  const r = pass('OP_DUP OP_HASH160 0x' + hex(C.hash160(utf8('x'))) + ' OP_EQUALVERIFY 1', '0x78');
+  const r = pass('OP_DUP OP_HASH160 0x' + hex(C.hash160(utf8('x'))) + ' OP_EQUALVERIFY OP_DROP 1', '0x78');
   assert.ok(r.stats.locking.bytes > 0);
   /* stats counts only opcodes above OP_16, matching the VM op budget:
      DUP, HASH160 and EQUALVERIFY count; the pushed 1 does not. */
-  assert.equal(r.stats.locking.ops, 3);
+  assert.equal(r.stats.locking.ops, 4);
   assert.ok(r.maxStackDepth >= 2);
   assert.ok(r.steps > 0);
 });

@@ -33,9 +33,13 @@
   };
   function pub(role) { return secp.pubkeyFromPrivate(KEYS[role]); }
   function sign(role, digest) { return secp.signEcdsa(digest || SIGHASH, KEYS[role]); }
-  /* A fixture signature commits to the transaction it authorises:
-     digest = sha256d(serialized tx), the same digest the VM computes. */
-  function signTx(role, tx) { return secp.signEcdsa(VM.computeSighash(tx), KEYS[role]); }
+  /* A fixture signature commits to the transaction preimage selected by
+     its sighash byte. The trailing byte is part of the transaction
+     signature but outside the DER pair verified by ECDSA. */
+  function signTx(role, tx, hashType) {
+    var ht = hashType === undefined ? (C.SIGHASH_ALL | C.SIGHASH_FORKID) : Number(hashType);
+    return C.concat(secp.signEcdsa(VM.computeSighash(tx, ht), KEYS[role]), Uint8Array.of(ht));
+  }
 
   function hash160Hex(role) { return hex(C.hash160(pub(role))); }
   function cat(seed) {
@@ -147,46 +151,63 @@
     };
   }
 
-  /* Constant product AMM: x * y >= k verified with 64-bit integer opcodes.
-     The pool state is encoded in the covenant bytecode as two 8-byte
-     little-endian script numbers at fixed offsets. */
+  /* Constant product AMM: the reserves are the pool UTXO's fungible
+     token amount (x) and satoshi value (y). The same two values are
+     committed as a 16 byte little-endian state in the token commitment,
+     so the covenant can verify both the real chain state and the explicit
+     state transition without trusting reserve numbers in the unlocking
+     script. */
   function ammPool() {
-    var X = 1000n, Y = 25000n, K = X * Y; /* 25,000,000 */
-    /* State carrier: 16 bytes, x || y, each 8-byte little-endian magnitude. */
-    function stateBytes(x, y) {
-      var out = new Uint8Array(16);
-      var xb = OPC.encodeScriptNum(x), yb = OPC.encodeScriptNum(y);
-      out.set(xb, 0); out.set(yb, 8);
+    var X = 1000n, Y = 25000n;
+    var category = cat('amm-pool-reserves');
+    function u64le(v) {
+      var n = BigInt(v), out = new Uint8Array(8);
+      if (n < 0n || n > 0xffffffffffffffffn) throw new Error('reserve outside uint64');
+      for (var i = 0; i < 8; i++) { out[i] = Number(n & 0xffn); n >>= 8n; }
       return out;
     }
+    function stateBytes(x, y) {
+      return C.concat(u64le(x), u64le(y));
+    }
+    function tokenFor(x, y) {
+      return { category: category, commitment: stateBytes(x, y), amount: BigInt(x), nft: 'mutable' };
+    }
     var state = stateBytes(X, Y);
-    /* The locking script reads reserves from its own active bytecode via
-       OP_ACTIVEBYTECODE, splits off the 16-byte state, and checks that
-       the new state on output 0 preserves x * y >= k. */
     var asm = [
       '// Constant-Product AMM Liquidity Pool UTXO',
       '// Unlocking: <new_x> <new_y> <sig> <lp_pubkey>',
-      '// Read old reserves from the active bytecode state carrier.',
-      'OP_ACTIVEBYTECODE',
-      // The state carrier is appended at the end of this very script, so we
-      // use OP_DEPTH/OP_SIZE-free fixed extraction via a pushed prefix. For
-      // the lab model we push the carrier from the unlocking script instead
-      // and verify it matches OP_ACTIVEBYTECODE via a hash check below.
-      'OP_SHA256 OP_DROP', // fingerprint of active bytecode (visualisation aid)
-      '// new_x new_y are already on the stack from unlocking',
-      'OP_3 OP_PICK OP_3 OP_PICK',          // -> new_x new_y sig pk new_x new_y
-      '// reserves must be positive: a negative pair can satisfy x*y>=k',
-      'OP_1 OP_PICK 0 OP_GREATERTHAN OP_VERIFY',   // new_x > 0
-      'OP_DUP 0 OP_GREATERTHAN OP_VERIFY',         // new_y > 0
-      'OP_MUL',                             // new_x * new_y
-      'OP_DUP ' + K + ' OP_GREATERTHANOREQUAL OP_VERIFY',
-      'OP_DROP',
-      '// The output must continue the pool covenant with the new state.',
-      '0 OP_OUTPUTBYTECODE OP_ACTIVEBYTECODE OP_EQUAL OP_VERIFY',
-      '0 OP_OUTPUTVALUE ' + 99000n + ' OP_GREATERTHANOREQUAL OP_VERIFY',
+      '// Reserve claims are witnesses only: both must match introspected',
+      '// output token amount and output value before they are used.',
+      'OP_TOALTSTACK OP_TOALTSTACK',              // save sig and key; stack: new_x new_y
+      'OP_OVER 0 OP_GREATERTHAN OP_VERIFY',       // new_x > 0
+      'OP_DUP 0 OP_GREATERTHAN OP_VERIFY',        // new_y > 0
+      'OP_OVER 0 OP_OUTPUTTOKENAMOUNT OP_NUMEQUALVERIFY',
+      'OP_DUP 0 OP_OUTPUTVALUE OP_NUMEQUALVERIFY',
+      '// Output commitment must be the 16 byte x || y reserve state.',
+      'OP_OVER OP_OVER OP_SWAP 8 OP_NUM2BIN OP_SWAP 8 OP_NUM2BIN OP_CAT',
+      '0 OP_OUTPUTTOKENCOMMITMENT OP_EQUALVERIFY',
+      '// Hash-free product comparison: real input reserves against the',
+      '// introspected output reserves. Store each product on the altstack.',
+      'OP_OVER OP_OVER OP_MUL OP_TOALTSTACK',
+      'OP_DROP OP_DROP',
+      'OP_INPUTINDEX OP_UTXOTOKENAMOUNT OP_INPUTINDEX OP_UTXOVALUE',
+      'OP_OVER 0 OP_GREATERTHAN OP_VERIFY',
+      'OP_DUP 0 OP_GREATERTHAN OP_VERIFY',
+      'OP_OVER OP_OVER OP_MUL OP_TOALTSTACK',
+      '// The input commitment must match the real input reserves too.',
+      'OP_SWAP 8 OP_NUM2BIN OP_SWAP 8 OP_NUM2BIN OP_CAT',
+      'OP_INPUTINDEX OP_UTXOTOKENCOMMITMENT OP_EQUALVERIFY',
+      '// constant product: new_x * new_y >= old_x * old_y',
+      'OP_FROMALTSTACK OP_FROMALTSTACK OP_SWAP OP_GREATERTHANOREQUAL OP_VERIFY',
+      '// Preserve the token category, allow exactly one output, and continue',
+      '// the covenant bytecode while the token commitment carries new state.',
+      'OP_INPUTINDEX OP_UTXOTOKENCATEGORY 0 OP_OUTPUTTOKENCATEGORY OP_EQUALVERIFY',
+      'OP_TXOUTPUTCOUNT 1 OP_NUMEQUALVERIFY',
+      'OP_INPUTINDEX OP_UTXOBYTECODE OP_ACTIVEBYTECODE OP_EQUALVERIFY',
+      '0 OP_OUTPUTBYTECODE OP_ACTIVEBYTECODE OP_EQUALVERIFY',
       '// the presented key must be the liquidity provider key',
+      'OP_FROMALTSTACK OP_FROMALTSTACK',
       'OP_DUP OP_HASH160 ' + pushHex(hash160Hex('lp')) + ' OP_EQUALVERIFY',
-      '// Liquidity provider signature authorises the swap.',
       'OP_CHECKSIG'
     ].join('\n');
     var locking = OPC.compileAsm(asm);
@@ -194,50 +215,88 @@
       var s = sig, p = pk || pub('lp');
       return OPC.compileAsm(x + ' ' + y + ' 0x' + hex(s) + ' 0x' + hex(p));
     }
-    function tx(outVal, outScript) {
+    function txFor(newX, newY, options) {
+      var o = options || {};
+      var outScript = o.outputBytecode || locking;
+      var inputToken = o.inputToken || tokenFor(X, Y);
+      var outputToken = o.outputToken === undefined ? tokenFor(newX, newY) : o.outputToken;
+      var inputs = [{ value: BigInt(o.inputValue === undefined ? Y : o.inputValue), bytecode: locking,
+        token: inputToken,
+        outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }];
+      /* CashTokens conservation is per category: when the pool's fungible
+         balance rises, a real input must supply the delta. The funding UTXO
+         is a pure fungible-token input and also carries dust satoshis. */
+      var delta = BigInt(newX) - X;
+      if (!o.inputToken && delta > 0n) {
+        inputs.push({ value: BigInt(o.fundingValue === undefined ? 1000n : o.fundingValue),
+          bytecode: p2pkhScript('lp'),
+          token: { category: category, commitment: null, amount: delta, nft: null },
+          outpointTxHash: new Uint8Array(32).fill(1), outpointIndex: 1, sequence: 0xffffffff });
+      }
       return VM.normalizeTx({
-        version: 2, locktime: 0, inputIndex: 0,
-        inputs: [{ value: 100000n, bytecode: locking,
-          outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }],
-        outputs: [{ value: BigInt(outVal), bytecode: outScript, token: null }]
+        version: 2, locktime: 0, inputIndex: Number(o.inputIndex || 0),
+        inputs: inputs,
+        outputs: [{ value: BigInt(newY), bytecode: outScript, token: outputToken }]
       });
     }
     function unlockingFor(x, y, txObj, role, pk) {
       return unlocking(x, y, signTx(role || 'lp', txObj), pk);
     }
-    var valid = { tx: tx(99000n, locking) };
-    valid.unlockingScript = unlockingFor(1100n, 23000n, valid.tx);
+    function caseFor(x, y, expected, label, note, options) {
+      var txObj = txFor(x, y, options);
+      return { label: label, unlockingScript: unlockingFor(x, y, txObj),
+        tx: txObj, expected: expected, note: note };
+    }
+    var valid = caseFor(1100n, 23000n, true, 'Valid swap, invariant preserved',
+      'Real output reserves 1100 x 23000 raise the product to 25,300,000');
+    var exact = caseFor(1250n, 20000n, true, 'Valid swap, exact invariant',
+      'Real output reserves 1250 x 20000 exactly preserve the product');
+    var badCommitmentTx = txFor(1100n, 23000n, {
+      outputToken: { category: category, commitment: stateBytes(1100n, 23001n), amount: 1100n, nft: 'mutable' }
+    });
+    var badCategoryTx = txFor(1100n, 23000n, {
+      outputToken: { category: cat('wrong-pool'), commitment: stateBytes(1100n, 23000n), amount: 1100n, nft: 'mutable' }
+    });
+    var fakeClaimsTx = txFor(1100n, 23000n);
     return {
       id: 'amm', name: 'Constant-Product AMM Pool',
-      category: 'Covenant', tagline: 'x * y >= k enforced in-script with 64-bit opcodes',
-      description: 'A liquidity pool covenant that refuses any swap whose new reserves multiply to ' +
-        'less than the invariant k = 25,000,000. OP_MUL, OP_GREATERTHANOREQUAL and OP_OUTPUTBYTECODE ' +
-        'keep the pool state and balance intact across transitions.',
+      category: 'Covenant', tagline: 'Real UTXO reserves bound into a constant product transition',
+      description: 'A liquidity pool covenant that reads the old reserves from the input token amount, ' +
+        'input value and input commitment, reads the new reserves from the output token amount, output ' +
+        'value and output commitment, and requires the output product to be at least the input product. ' +
+        'The covenant bytecode continues unchanged while the token commitment carries the updated state.',
       lockingScript: locking, asm: OPC.decompileAsm(locking), activeBytecode: locking,
       sigops: OPC.scriptStats(locking).sigops,
       unlockingScript: valid.unlockingScript, tx: valid.tx,
-      stateCarrier: state, invariant: K,
+      stateCarrier: state, invariant: X * Y,
       fixtures: [
-        { label: 'Valid swap, invariant preserved', unlockingScript: valid.unlockingScript,
-          tx: valid.tx, expected: true, note: '1100 * 23000 = 25,300,000 >= k' },
-        { label: 'Valid swap, exact invariant', unlockingScript: unlockingFor(1250n, 20000n, tx(99000n, locking)),
-          tx: tx(99000n, locking), expected: true, note: '1250 * 20000 = 25,000,000 = k' },
-        { label: 'Invariant drain attack', unlockingScript: unlockingFor(900n, 25000n, tx(99000n, locking)),
-          tx: tx(99000n, locking), expected: false, note: '900 * 25000 = 22,500,000 < k' },
-        { label: 'Zero reserve forgery', unlockingScript: unlockingFor(0n, 0n, tx(99000n, locking)),
-          tx: tx(99000n, locking), expected: false, note: '0 * 0 = 0, far below k' },
-        { label: 'Negative reserve pair', unlockingScript: unlockingFor(-5n, -5000000n, tx(99000n, locking)),
-          tx: tx(99000n, locking), expected: false,
-          note: '-5 * -5,000,000 = k but negative reserves are refused' },
-        { label: 'Overflow attempt', unlockingScript: unlockingFor(9223372036854775807n, 9223372036854775807n, tx(99000n, locking)),
-          tx: tx(99000n, locking), expected: false, note: '64-bit overflow is rejected' },
-        { label: 'Broken state continuation', unlockingScript: unlockingFor(1100n, 23000n, tx(99000n, p2pkhScript('attacker'))),
-          tx: tx(99000n, p2pkhScript('attacker')), expected: false,
-          note: 'Pool bytecode is replaced by an attacker P2PKH output' },
-        { label: 'Pool balance siphon', unlockingScript: unlockingFor(1100n, 23000n, tx(1n, locking)),
-          tx: tx(1n, locking), expected: false, note: 'Output drops the pool balance to 1 sat' },
-        { label: 'Forged LP signature', unlockingScript: unlockingFor(1100n, 23000n, tx(99000n, locking), 'attacker', pub('lp')),
-          tx: tx(99000n, locking), expected: false, note: 'Attacker key signs the swap' }
+        valid,
+        exact,
+        { label: 'Attacker supplied fake reserves', unlockingScript: OPC.compileAsm(
+            '1 25000000 0x' + hex(signTx('lp', fakeClaimsTx)) + ' 0x' + hex(pub('lp'))),
+          tx: fakeClaimsTx, expected: false,
+          note: 'Claimed 1 x 25,000,000 does not match the real output reserves' },
+        caseFor(900n, 25000n, false, 'Invariant drain attack',
+          '900 x 25000 lowers the real input product'),
+        caseFor(0n, 0n, false, 'Zero reserve forgery',
+          'Zero output reserves are refused before the product check'),
+        { label: 'Negative reserve claims', unlockingScript: unlockingFor(-5n, -5000000n, valid.tx),
+          tx: valid.tx, expected: false,
+          note: 'Negative unlocking claims do not match the real output reserves' },
+        { label: 'Overflow claims', unlockingScript: unlockingFor(9223372036854775807n, 9223372036854775807n, valid.tx),
+          tx: valid.tx, expected: false,
+          note: 'Huge unlocking claims do not match the real output reserves' },
+        caseFor(1100n, 23000n, false, 'Broken state continuation',
+          'Pool bytecode is replaced by an attacker P2PKH output',
+          { outputBytecode: p2pkhScript('attacker') }),
+        { label: 'Mutated output reserve commitment', unlockingScript: unlockingFor(1100n, 23000n, badCommitmentTx),
+          tx: badCommitmentTx, expected: false,
+          note: 'Output token commitment does not match the real output reserves' },
+        { label: 'Mutated pool token category', unlockingScript: unlockingFor(1100n, 23000n, badCategoryTx),
+          tx: badCategoryTx, expected: false,
+          note: 'The pool category must continue unchanged' },
+        { label: 'Forged LP signature', unlockingScript: unlockingFor(1100n, 23000n, valid.tx, 'attacker', pub('lp')),
+          tx: valid.tx, expected: false, note: 'Attacker key signs the swap' }
       ]
     };
   }
@@ -276,8 +335,8 @@
         outputs: [{ value: BigInt(outValue), bytecode: outScript, token: null }]
       });
     }
-    function unlock(role, mode, txObj) {
-      return OPC.compileAsm('0x' + hex(signTx(role, txObj)) + ' 0x' + hex(pub(role)) + ' ' + mode);
+    function unlock(role, mode, txObj, hashType) {
+      return OPC.compileAsm('0x' + hex(signTx(role, txObj, hashType)) + ' 0x' + hex(pub(role)) + ' ' + mode);
     }
     var aggregatedInputs = [
       { value: 200000n, bytecode: locking, outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xfffffffe },
@@ -288,7 +347,8 @@
       { value: 200000n, bytecode: locking, outpointTxHash: new Uint8Array(32).fill(3), outpointIndex: 3, sequence: 0xfffffffe }
     ]);
     var pledgeTx = tx(500000n, locking, 0, aggregatedInputs);
-    var pledgeUnlock = unlock('campaign', 0, pledgeTx);
+    var pledgeHashType = C.SIGHASH_ALL | C.SIGHASH_FORKID | C.SIGHASH_ANYONECANPAY;
+    var pledgeUnlock = unlock('campaign', 0, pledgeTx, pledgeHashType);
     var refundTx = tx(99000n, p2pkhScript('campaign'), 950001);
     var refundUnlock = unlock('campaign', 1, refundTx);
     return {
@@ -305,7 +365,7 @@
         { label: 'Valid pledge aggregation', unlockingScript: pledgeUnlock,
           tx: pledgeTx, expected: true,
           note: 'Three inputs total 500,000 sats, target met, covenant continues' },
-        { label: 'Valid overfunded campaign', unlockingScript: unlock('campaign', 0, tx(620000n, locking, 0, overfundedInputs)),
+        { label: 'Valid overfunded campaign', unlockingScript: unlock('campaign', 0, tx(620000n, locking, 0, overfundedInputs), pledgeHashType),
           tx: tx(620000n, locking, 0, overfundedInputs), expected: true,
           note: 'Campaign exceeds the target: 700,000 in, 620,000 out, 80,000 fee' },
         { label: 'Valid timed refund', unlockingScript: refundUnlock,
@@ -343,13 +403,14 @@
       '// CashToken Minting Baton and Immutable NFT Commitment State Machine',
       '// Unlocking: <sig> <minter_pubkey>',
       '// The baton category must survive on output 0.',
-      '0 OP_OUTPUTTOKENCATEGORY ' + pushHex(catHex) + ' OP_EQUALVERIFY',
+      '0 OP_OUTPUTTOKENCATEGORY ' + pushHex(catHex + '02') + ' OP_EQUALVERIFY',
       '// The NFT commitment is immutable across the transition.',
       '0 OP_UTXOTOKENCOMMITMENT 0 OP_OUTPUTTOKENCOMMITMENT OP_EQUALVERIFY',
-      '// Fungible token amount may only stay equal or increase (minting).',
+      '// Fungible token amount may only stay equal or increase by consolidation.',
       '0 OP_OUTPUTTOKENAMOUNT 0 OP_UTXOTOKENAMOUNT OP_GREATERTHANOREQUAL OP_VERIFY',
       '// One output only, and the baton covenant bytecode continues.',
       'OP_TXOUTPUTCOUNT 1 OP_NUMEQUALVERIFY',
+      'OP_INPUTINDEX OP_UTXOBYTECODE OP_ACTIVEBYTECODE OP_EQUALVERIFY',
       '0 OP_OUTPUTBYTECODE OP_ACTIVEBYTECODE OP_EQUALVERIFY',
       '// the presented key must be the minter key',
       'OP_DUP OP_HASH160 ' + pushHex(hash160Hex('minter')) + ' OP_EQUALVERIFY',
@@ -365,13 +426,26 @@
       return unlock(signTx(role || 'minter', txObj), pk);
     }
     function tx(tok, outScript, extraOutputs) {
+      var outputs = [{ value: 99000n, bytecode: outScript || locking, token: tok }]
+        .concat(extraOutputs || []);
+      var outputAmount = outputs.reduce(function (sum, output) {
+        var outputToken = output.token;
+        if (!outputToken || hex(outputToken.category || category) !== catHex) return sum;
+        return sum + BigInt(outputToken.amount || 0n);
+      }, 0n);
+      var inputs = [{ value: 100000n, bytecode: locking,
+        token: { category: category, commitment: commitment, amount: 100n, nft: 'minting' },
+        outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }];
+      var fundingAmount = outputAmount - 100n;
+      if (fundingAmount > 0n) {
+        inputs.push({ value: 1000n, bytecode: p2pkhScript('minter'),
+          token: { category: category, commitment: null, amount: fundingAmount, nft: null },
+          outpointTxHash: new Uint8Array(32).fill(2), outpointIndex: 2, sequence: 0xffffffff });
+      }
       return VM.normalizeTx({
         version: 2, locktime: 0, inputIndex: 0,
-        inputs: [{ value: 100000n, bytecode: locking,
-          token: { category: category, commitment: commitment, amount: 100n, nft: 'minting' },
-          outpointTxHash: new Uint8Array(32), outpointIndex: 0, sequence: 0xffffffff }],
-        outputs: [{ value: 99000n, bytecode: outScript || locking, token: tok }]
-          .concat(extraOutputs || [])
+        inputs: inputs,
+        outputs: outputs
       });
     }
     function goodTok(amount, comm, categoryBytes) {
@@ -383,17 +457,17 @@
       id: 'baton', name: 'CashToken Minting Baton',
       category: 'CashTokens', tagline: 'Immutable NFT commitment with a category-locked baton',
       description: 'A CashTokens state machine whose output must carry the genesis token category, ' +
-        'an unchanged immutable NFT commitment, and a non-decreasing fungible token amount. ' +
+        'an unchanged NFT commitment, and a non-decreasing fungible token amount held by the baton. ' +
         'OP_UTXOTOKENCOMMITMENT, OP_OUTPUTTOKENCOMMITMENT and OP_OUTPUTTOKENAMOUNT enforce the rules.',
       lockingScript: locking, asm: OPC.decompileAsm(locking), activeBytecode: locking,
       sigops: OPC.scriptStats(locking).sigops,
       unlockingScript: unlockFor(tx(goodTok(150n))), tx: tx(goodTok(150n)),
       tokenCategory: catHex, commitment: hex(commitment),
       fixtures: [
-        { label: 'Valid mint, amount increases', unlockingScript: unlockFor(tx(goodTok(150n))),
-          tx: tx(goodTok(150n)), expected: true, note: '100 -> 150 fungible tokens, commitment fixed' },
+        { label: 'Valid consolidation, amount increases', unlockingScript: unlockFor(tx(goodTok(150n))),
+          tx: tx(goodTok(150n)), expected: true, note: '100 baton plus 50 funding become 150 fungible tokens, commitment fixed' },
         { label: 'Valid hold, amount unchanged', unlockingScript: unlockFor(tx(goodTok(100n))),
-          tx: tx(goodTok(100n)), expected: true, note: 'No minting this transition' },
+          tx: tx(goodTok(100n)), expected: true, note: 'No consolidation this transition' },
         { label: 'Counterfeit category', unlockingScript: unlockFor(tx(goodTok(150n, commitment, cat('fake-genesis')))),
           tx: tx(goodTok(150n, commitment, cat('fake-genesis'))), expected: false,
           note: 'Attacker substitutes a different 32-byte token category' },
@@ -440,16 +514,22 @@
       '// Oracle-Signed Price-Triggered Escrow',
       '// Unlocking: <oracle_sig> <price_message> <branch_sig> <branch_pubkey>',
       '// Verify the pushed attestation against the pinned oracle public key.',
-      'OP_3 OP_PICK OP_3 OP_PICK ' + pushHex(oraclePkHex) + ' OP_CHECKDATASIGVERIFY',
+      '// The altstack keeps the branch signature and key while the oracle',
+      '// message is verified and parsed, leaving a clean final stack.',
+      'OP_TOALTSTACK OP_TOALTSTACK OP_TOALTSTACK OP_TOALTSTACK',
+      'OP_FROMALTSTACK OP_FROMALTSTACK OP_DUP OP_TOALTSTACK',
+      pushHex(oraclePkHex) + ' OP_CHECKDATASIGVERIFY',
       '// Parse the attested price: 6-byte BCHUSD prefix, 4-byte scriptnum,',
       '// timestamp suffix. OP_BIN2NUM turns the field back into a number.',
-      'OP_2 OP_PICK 6 OP_SPLIT OP_NIP 4 OP_SPLIT OP_DROP OP_BIN2NUM',
+      'OP_FROMALTSTACK 6 OP_SPLIT OP_NIP 4 OP_SPLIT OP_DROP OP_BIN2NUM',
       threshold + ' OP_GREATERTHANOREQUAL',
       'OP_IF',
       '  // price condition met: release to the seller key',
+      '  OP_FROMALTSTACK OP_FROMALTSTACK',
       '  OP_DUP OP_HASH160 ' + pushHex(hash160Hex('owner')) + ' OP_EQUALVERIFY OP_CHECKSIG',
       'OP_ELSE',
       '  // price below threshold: buyer refund key',
+      '  OP_FROMALTSTACK OP_FROMALTSTACK',
       '  OP_DUP OP_HASH160 ' + pushHex(hash160Hex('lp')) + ' OP_EQUALVERIFY OP_CHECKSIG',
       'OP_ENDIF'
     ].join('\n');

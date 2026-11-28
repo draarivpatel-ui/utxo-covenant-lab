@@ -182,13 +182,31 @@ test('scriptStats counts ops, pushes, data bytes and sigops', () => {
   assert.equal(withPush.sigops, 1);
 });
 
-test('opcode table covers the classic and CashVM ranges used by the lab', () => {
-  for (const n of ['OP_0', 'OP_16', 'OP_IF', 'OP_NOTIF', 'OP_ELSE', 'OP_ENDIF', 'OP_VERIFY',
-    'OP_RETURN', 'OP_DUP', 'OP_HASH160', 'OP_CHECKSIG', 'OP_CHECKSIGVERIFY',
-    'OP_CHECKLOCKTIMEVERIFY', 'OP_CHECKSEQUENCEVERIFY', 'OP_CHECKDATASIG', 'OP_CHECKDATASIGVERIFY',
-    'OP_CAT', 'OP_SPLIT', 'OP_NUM2BIN', 'OP_BIN2NUM', 'OP_LSHIFT', 'OP_RSHIFT',
-    'OP_INPUTINDEX', 'OP_ACTIVEBYTECODE', 'OP_UTXOVALUE', 'OP_OUTPUTBYTECODE',
-    'OP_UTXOTOKENCATEGORY', 'OP_OUTPUTTOKENAMOUNT']) {
-    assert.notEqual(OPC.NAME_TO_CODE[n], undefined, n + ' is defined');
+test('opcode table assigns the exact Bitcoin Cash consensus codepoints', () => {
+  const expected = {
+    OP_CAT: 0x7e, OP_SPLIT: 0x7f, OP_NUM2BIN: 0x80, OP_BIN2NUM: 0x81, OP_SIZE: 0x82,
+    OP_AND: 0x84, OP_OR: 0x85, OP_XOR: 0x86,
+    OP_CHECKDATASIG: 0xba, OP_CHECKDATASIGVERIFY: 0xbb, OP_REVERSEBYTES: 0xbc,
+    OP_INPUTINDEX: 0xc0, OP_ACTIVEBYTECODE: 0xc1, OP_TXVERSION: 0xc2,
+    OP_TXINPUTCOUNT: 0xc3, OP_TXOUTPUTCOUNT: 0xc4, OP_TXLOCKTIME: 0xc5,
+    OP_UTXOVALUE: 0xc6, OP_UTXOBYTECODE: 0xc7, OP_OUTPOINTTXHASH: 0xc8,
+    OP_OUTPOINTINDEX: 0xc9, OP_INPUTBYTECODE: 0xca, OP_INPUTSEQUENCENUMBER: 0xcb,
+    OP_OUTPUTVALUE: 0xcc, OP_OUTPUTBYTECODE: 0xcd,
+    OP_UTXOTOKENCATEGORY: 0xce, OP_UTXOTOKENCOMMITMENT: 0xcf, OP_UTXOTOKENAMOUNT: 0xd0,
+    OP_OUTPUTTOKENCATEGORY: 0xd1, OP_OUTPUTTOKENCOMMITMENT: 0xd2, OP_OUTPUTTOKENAMOUNT: 0xd3
+  };
+  for (const [name, code] of Object.entries(expected)) {
+    assert.equal(OPC.NAME_TO_CODE[name], code, name + ' consensus byte');
+    assert.equal(OPC.CODE_TO_NAME[code], name, 'reverse name for 0x' + code.toString(16));
+  }
+});
+
+test('opcode table has zero codepoint collisions', () => {
+  const forward = Object.entries(OPC.NAME_TO_CODE)
+    .filter(([name]) => name !== 'OP_FALSE' && name !== 'OP_TRUE');
+  const seen = new Map();
+  for (const [name, code] of forward) {
+    assert.equal(seen.has(code), false, name + ' collides with ' + seen.get(code) + ' at 0x' + code.toString(16));
+    seen.set(code, name);
   }
 });

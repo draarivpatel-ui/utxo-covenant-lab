@@ -174,6 +174,17 @@ test('parseDer accepts one trailing sighash byte when allowed', () => {
   assert.throws(() => secp.parseDer(sig, false), /trailing/);
 });
 
+test('parseDer accepts standard, forkid and anyonecanpay sighash types', () => {
+  for (const ht of [0x01, 0x02, 0x03, 0x41, 0x42, 0x43, 0x61, 0x62, 0x63, 0x81, 0x82, 0x83, 0xc1, 0xc2, 0xc3]) {
+    const sig = C.concat(secp.encodeDer(5n, 6n), Uint8Array.of(ht));
+    assert.equal(secp.parseDer(sig, true).hashtype, ht, 'hash type ' + ht);
+  }
+  for (const ht of [0x00, 0x04, 0x20, 0x21, 0xe1, 0xff]) {
+    const sig = C.concat(secp.encodeDer(5n, 6n), Uint8Array.of(ht));
+    assert.throws(() => secp.parseDer(sig, true), /hash type/);
+  }
+});
+
 test('parseDer rejects garbage and out-of-range scalars', () => {
   assert.throws(() => secp.parseDer(h2b('30')), /too short/);
   assert.throws(() => secp.parseDer(utf8('not-a-signature')), /DER sequence/);

@@ -345,6 +345,30 @@
     return concat(Uint8Array.of(0x30, rb.length + sb.length), rb, sb);
   }
 
+  var SIGHASH_ALL = 0x01;
+  var SIGHASH_NONE = 0x02;
+  var SIGHASH_SINGLE = 0x03;
+  var SIGHASH_UTXOS = 0x20;
+  var SIGHASH_FORKID = 0x40;
+  var SIGHASH_ANYONECANPAY = 0x80;
+
+  function sighashBaseType(hashtype) {
+    return Number(hashtype) & 0x1f;
+  }
+
+  function isValidSighashType(hashtype) {
+    var ht = Number(hashtype);
+    if (!Number.isInteger(ht) || ht < 1 || ht > 0xff) return false;
+    var base = sighashBaseType(ht);
+    if (base < SIGHASH_ALL || base > SIGHASH_SINGLE) return false;
+    if ((ht & ~(0x1f | SIGHASH_UTXOS | SIGHASH_FORKID | SIGHASH_ANYONECANPAY)) !== 0) return false;
+    if ((ht & SIGHASH_UTXOS) !== 0) {
+      if ((ht & SIGHASH_ANYONECANPAY) !== 0) return false;
+      if ((ht & SIGHASH_FORKID) === 0) return false;
+    }
+    return true;
+  }
+
   function parseDer(sig, allowTrailingByte) {
     var b = toBytes(sig);
     if (b.length < 8) throw new Error('signature too short');
@@ -369,13 +393,13 @@
     }
     var s = bytesToBigint(b.slice(idx, idx + sLen), false); idx += sLen;
     if (idx !== bodyEnd) throw new Error('unexpected bytes inside DER sequence');
-    if (r === 0n || s === 0n || r >= N || s >= N) throw new Error('signature scalar out of range');
     var trailing = b.length - bodyEnd;
     if (trailing > 1 || (trailing === 1 && !allowTrailingByte)) throw new Error('unexpected trailing signature bytes');
     var hashtype = trailing === 1 ? b[b.length - 1] : null;
-    if (hashtype !== null && hashtype !== 0x41 && hashtype !== 0x42 && hashtype !== 0x43) {
+    if (hashtype !== null && !isValidSighashType(hashtype)) {
       throw new Error('unsupported signature hash type');
     }
+    if (r === 0n || s === 0n || r >= N || s >= N) throw new Error('signature scalar out of range');
     return { r: r, s: s, hashtype: hashtype };
   }
 
@@ -447,6 +471,9 @@
     hmacSha256: hmacSha256,
     sha256dHex: function (b) { return bytesToHex(sha256d(b)); },
     hash160Hex: function (b) { return bytesToHex(hash160(b)); },
+    SIGHASH_ALL: SIGHASH_ALL, SIGHASH_NONE: SIGHASH_NONE, SIGHASH_SINGLE: SIGHASH_SINGLE,
+    SIGHASH_UTXOS: SIGHASH_UTXOS, SIGHASH_FORKID: SIGHASH_FORKID, SIGHASH_ANYONECANPAY: SIGHASH_ANYONECANPAY,
+    sighashBaseType: sighashBaseType, isValidSighashType: isValidSighashType,
     secp256k1: {
       P: P, N: N, G: G, pubkeyFromPrivate: pubkeyFromPrivate,
       pubkeyToPoint: pubkeyToPoint, verifyEcdsa: verifyEcdsa,
